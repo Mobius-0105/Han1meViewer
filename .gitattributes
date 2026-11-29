@@ -1,0 +1,42 @@
+# 统一换行符
+# 仓库内文本一律存 LF，检出时也不再做转换（eol=lf）。
+# 目的：消除 Windows(CRLF) / macOS(Linux, LF) 之间的「整文件全改」假 diff。
+# 之前出现过：远端 blob 是 CRLF、本地 index 是 LF，一次提交里 24k 行全是换行差异。
+* text=auto eol=lf
+
+# 特定类型显式声明（便于阅读与工具识别）
+*.ets   text eol=lf
+*.ts    text eol=lf
+*.json5 text eol=lf
+*.json  text eol=lf
+*.md    text eol=lf
+*.svg   text eol=lf
+*.html  text eol=lf
+*.css   text eol=lf
+*.sh    text eol=lf
+*.ps1   text eol=lf
+
+# 二进制：绝不做换行/文本转换
+*.hap  binary
+*.har  binary
+*.hsp  binary
+*.so   binary
+*.dll  binary
+*.exe  binary
+*.zip  binary
+*.jar  binary
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.webp binary
+*.gif  binary
+*.ico  binary
+*.ttf  binary
+*.otf  binary
+*.mp3  binary
+*.mp4  binary
+*.wav  binary
+*.pdf  binary
+
+# 打包产物的 lock 文件也按文本处理（diff 可读）
+*.lock text eol=lf
