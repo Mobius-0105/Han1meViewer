@@ -351,13 +351,24 @@ export struct RatingBar {
   build() {
     Column() {
       Row() {
-        Text('👍 ' + (this.likes < 0 ? '-' : this.likes.toString()))
+        // 赞 / 踩用矢量图标（原先是 👍/👎 emoji，不同设备字形差异明显）
+        Image($r('app.media.ic_thumb_up'))
+          .width(12)
+          .height(12)
+          .fillColor(Theme.colors().textSecondary);
+        Text(this.likes < 0 ? '-' : this.likes.toString())
           .fontSize(Dimens.captionSize)
-          .fontColor(Theme.colors().textSecondary);
+          .fontColor(Theme.colors().textSecondary)
+          .margin({ left: 3 });
         Blank();
-        Text((this.unlikes < 0 ? '-' : this.unlikes.toString()) + ' 👎')
+        Text(this.unlikes < 0 ? '-' : this.unlikes.toString())
           .fontSize(Dimens.captionSize)
-          .fontColor(Theme.colors().textSecondary);
+          .fontColor(Theme.colors().textSecondary)
+          .margin({ right: 3 });
+        Image($r('app.media.ic_thumb_down'))
+          .width(12)
+          .height(12)
+          .fillColor(Theme.colors().textSecondary);
       }
       .width('100%')
       .margin({ bottom: 4 });

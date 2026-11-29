@@ -83,13 +83,10 @@ export class SiteFailover implements HttpFailoverHook {
    * 重复调用安全（已安装则直接返回）。
    */
   static install(): void {
-    const instance: SiteFailover = SiteFailover.getInstance();
-    if (instance.installed) {
-      return;
-    }
-    instance.installed = true;
-    HttpClient.getInstance().setFailoverHook(instance);
-    hilog.info(LOG_DOMAIN, TAG, 'site failover installed, options=%{public}d', BASE_URL_OPTIONS.length);
+    // 站点自动切换已整体关闭（用户要求：自动换站会让 csrfToken / session 与域名错配，
+    // 表现出来就是「点收藏、稍后再看就掉登录」）。保留本模块只为兼容 SiteSwitcher 的
+    // noteManualSwitch 调用；这里不注册任何钩子，HttpClient 也就不会走候选轮询、
+    // 不会自行修改 AppSettings.baseUrl —— 换站只能由用户手动触发。
   }
 
   /**

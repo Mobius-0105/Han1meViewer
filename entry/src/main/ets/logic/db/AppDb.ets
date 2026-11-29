@@ -30,6 +30,7 @@ import {
   SQL_TRIM_SEARCH_HISTORY,
   TABLE_FAVORITES,
   TABLE_HISTORY,
+  TABLE_LOCAL_FAVORITES,
   TABLE_SEARCH_HISTORY,
   TABLE_WATCH_LATER
 } from './Schema';
@@ -121,6 +122,26 @@ export class AppDb {
 
   async listFavorites(): Promise<LocalVideoRecord[]> {
     return this.listVideoRecords(TABLE_FAVORITES);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 本地收藏（私有书签，与站点收藏镜像 favorites 完全独立）
+  // ---------------------------------------------------------------------------
+
+  async addLocalFavorite(item: LocalVideoRecord): Promise<void> {
+    await this.insertVideoRecord(TABLE_LOCAL_FAVORITES, item);
+  }
+
+  async removeLocalFavorite(videoCode: string): Promise<void> {
+    await this.deleteVideoRecord(TABLE_LOCAL_FAVORITES, videoCode);
+  }
+
+  async isLocalFavorite(videoCode: string): Promise<boolean> {
+    return this.hasVideoRecord(TABLE_LOCAL_FAVORITES, videoCode);
+  }
+
+  async listLocalFavorites(): Promise<LocalVideoRecord[]> {
+    return this.listVideoRecords(TABLE_LOCAL_FAVORITES);
   }
 
   // ---------------------------------------------------------------------------

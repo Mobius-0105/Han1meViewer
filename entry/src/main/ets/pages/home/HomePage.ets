@@ -27,6 +27,7 @@
 
 import { HanimeApi } from '../../logic/net/HanimeApi';
 import { CloudflareChallengeError, IpBlockedError, describeError } from '../../logic/net/Errors';
+import { CookieStore } from '../../logic/net/CookieStore';
 import { AppSettings } from '../../logic/settings/AppSettings';
 import { HanimeInfo } from '../../core/model/Models';
 import { Theme, Dimens } from '../../common/Theme';
@@ -41,11 +42,29 @@ import { EmptyRefreshHeader, PullRefreshHeader } from '../../components/common/P
 import { BannerState, HomeSection, buildBanner, buildHomeSections } from '../../viewmodel/home/HomeViewModel';
 
 /** 轮播高度与圆角（PuraPily：高度固定 338、大面板圆角 30）。 */
-const CAROUSEL_HEIGHT: number = 338;
-const CAROUSEL_RADIUS: number = 30;
-/** 轮播最多张数 / 每个分区最多取几张。 */
-const HERO_LIMIT: number = 5;
-const HERO_PER_SECTION: number = 2;
+/**
+ * 轮播张数（对齐安卓 `buildHomeHeroItems`：官方 banner + 最多 HERO_VIDEO_ITEM_COUNT(6) 条视频）。
+ * 之前是 5 张，比原版少了两张 —— 这就是"轮播内容比安卓少"的原因。
+ */
+const HERO_LIMIT: number = 7;
+/** 每个分区最多取几张：原版是直接把所有分区视频拍平后取 6 条，这里按分区轮取，取到上限为止 */
+const HERO_PER_SECTION: number = 3;
+/** Hero 右侧「里番新番」队列面板：仅在窗口宽 >= 600 时出现（对齐安卓 WIDTH_DP_MEDIUM_LOWER_BOUND） */
+const HERO_PANEL_MIN_WIDTH: number = 600;
+/** 面板最小 / 最大宽度与行高（对齐安卓 HeroPanelMinWidth / HeroPanelMaxWidth / QueueItemHeight） */
+const HERO_PANEL_ITEM_MIN_WIDTH: number = 260;
+const HERO_PANEL_ITEM_MAX_WIDTH: number = 420;
+const HERO_QUEUE_ROW_HEIGHT: number = 56;
+/** Banner 与右侧面板之间的间距（安卓 HomeHeroPanelSpacing） */
+const HERO_PANEL_SPACING: number = 12;
+/** 大屏下 Hero 高度占窗口高度的上限（安卓 HeroHeightWindowRatio） */
+const HERO_HEIGHT_WINDOW_RATIO: number = 0.42;
+/**
+ * 顶栏「新番列表」圆钮的描边色。
+ * 系统沉浸材质自带的边缘是高光白（深色主题下尤其明显），这里用一层中性灰描边压住，
+ * 观感更克制，也不会和搜索胶囊的材质高光抢注意力。
+ */
+const TOP_ICON_BORDER_COLOR: string = '#66939AA5';
 /** 选中频道的网格最多展示条数。 */
 const GRID_LIMIT: number = 12;
 /** 网格下方横向分区行的卡片宽度与行高。 */
@@ -380,6 +399,8 @@ export struct HomePage {
   // ---------------------------------------------------------------------------
 
   @StorageProp('statusBarHeight') statusBarHeight: number = 0;
+  /** 首页是否隐藏顶部轮播（设置页开关；隐藏后仍保留同高留白） */
+  @StorageLink('homeBannerHidden') homeBannerHidden: boolean = false;
   /** 系统导航条高度：底部留白要同时避开悬浮底栏与导航条 */
   @StorageProp('navBarHeight') navBarHeight: number = 0;
 
@@ -392,8 +413,13 @@ export struct HomePage {
    * 内容首部透明 spacer 的高度：让首屏第一屏内容仍从顶栏下沿开始；
    * Grid 有 rowsGap，spacer 行与下一行之间还会多出 12vp，所以这里减掉一个 gap。
    */
+  /**
+   * 内容首部 spacer = 顶栏总高（状态栏 + 标题行），与内容库 / 历史等页一致。
+   * 旧实现是 headerHeight - Dimens.gap，等于把首块内容往顶栏里塞 12vp，
+   * 于是轮播顶部再加 padding 后实际只剩 2vp 可见间距 —— 这就是"轮播贴着顶栏"的根因。
+   */
   private topSpacerHeight(): number {
-    const height: number = this.headerHeight() - Dimens.gap;
+    const height: number = this.headerHeight();
     return height > 0 ? height : 0;
   }
 
@@ -452,11 +478,56 @@ export struct HomePage {
       MaterialSurface({ surfaceHeight: this.headerHeight(), radius: 0, kind: 'header' }) {
       Column() {
         Row() {
-      Text('Han1me')
-        .fontSize(18)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(Theme.colors().primary)
-        .margin({ right: 12 });
+      if (this.avatarUrl.length > 0) {
+        // 已登录且拿到头像：40 圆头像嵌在 44 的 GlassCapsule 材质圆钮里（外圈露出 2vp 材质环）
+        Stack({ alignContent: Alignment.Center }) {
+          GlassCapsule({ capsuleHeight: TOP_CONTROL_SIZE, capsuleRadius: TOP_CONTROL_SIZE / 2, kind: 'composer' }) {
+            Row() {
+              Image(this.avatarUrl)
+                .width(40)
+                .height(40)
+                .borderRadius(20)
+                .objectFit(ImageFit.Cover)
+                .backgroundColor(Theme.colors().surfaceVariant)
+                .border({ width: 1, color: Theme.colors().glassBorder });
+            }
+            .width('100%')
+            .height('100%')
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(TOP_CONTROL_SIZE / 2);
+          }
+        }
+        .width(TOP_CONTROL_SIZE)
+        .height(TOP_CONTROL_SIZE)
+        .margin({ right: 14 })
+        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+        .onClick(() => {
+          this.openAccount();
+        });
+      } else if (this.username.length > 0) {
+        // 已登录但站点未返回头像：登录图标同样嵌进 44 的材质圆钮（与头像圆钮同一观感）
+        Stack({ alignContent: Alignment.Center }) {
+          GlassCapsule({ capsuleHeight: TOP_CONTROL_SIZE, capsuleRadius: TOP_CONTROL_SIZE / 2, kind: 'composer' }) {
+            Row() {
+              Image($r('app.media.ic_login'))
+                .width(18)
+                .height(18)
+                .fillColor(Theme.colors().textPrimary);
+            }
+            .width('100%')
+            .height('100%')
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(TOP_CONTROL_SIZE / 2);
+          }
+        }
+        .width(TOP_CONTROL_SIZE)
+        .height(TOP_CONTROL_SIZE)
+        .margin({ right: 14 })
+        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+        .onClick(() => {
+          this.openAccount();
+        });
+      }
 
       // 搜索胶囊（44，与搜索页搜索胶囊同高）：push 独立的搜索页。材质由 GlassCapsule 提供（与悬浮底栏同源的
       // Tabs TabBar 系统材质渲染路径），材质层命中穿透，放大镜+占位文字在内容层最上层；
@@ -491,57 +562,41 @@ export struct HomePage {
         Router.openSearch('');
       });
 
-      if (this.avatarUrl.length > 0) {
-        // 已登录且拿到头像：40 圆头像嵌在 44 的 GlassCapsule 材质圆钮里（外圈露出 2vp 材质环）
-        Stack({ alignContent: Alignment.Center }) {
-          GlassCapsule({ capsuleHeight: TOP_CONTROL_SIZE, capsuleRadius: TOP_CONTROL_SIZE / 2, kind: 'composer' }) {
-            Row() {
-              Image(this.avatarUrl)
-                .width(40)
-                .height(40)
-                .borderRadius(20)
-                .objectFit(ImageFit.Cover)
-                .backgroundColor(Theme.colors().surfaceVariant)
-                .border({ width: 1, color: Theme.colors().glassBorder });
-            }
-            .width('100%')
-            .height('100%')
-            .justifyContent(FlexAlign.Center)
-            .borderRadius(TOP_CONTROL_SIZE / 2);
+      // 右上角「新番列表」入口（对齐安卓 HomePageTopBar 的 hanime_list 按钮）→ 按月新番页
+      Stack({ alignContent: Alignment.Center }) {
+        GlassCapsule({ capsuleHeight: TOP_CONTROL_SIZE, capsuleRadius: TOP_CONTROL_SIZE / 2, kind: 'composer' }) {
+          Row() {
+            Image($r('app.media.ic_library'))
+              .width(18)
+              .height(18)
+              .fillColor(Theme.colors().primary);
           }
+          .width('100%')
+          .height('100%')
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(TOP_CONTROL_SIZE / 2);
         }
-        .width(TOP_CONTROL_SIZE)
-        .height(TOP_CONTROL_SIZE)
-        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-        .onClick(() => {
-          this.openAccount();
-        });
-      } else if (this.username.length > 0) {
-        // 已登录但站点未返回头像：登录图标同样嵌进 44 的材质圆钮（与头像圆钮同一观感）
-        Stack({ alignContent: Alignment.Center }) {
-          GlassCapsule({ capsuleHeight: TOP_CONTROL_SIZE, capsuleRadius: TOP_CONTROL_SIZE / 2, kind: 'composer' }) {
-            Row() {
-              Image($r('app.media.ic_login'))
-                .width(18)
-                .height(18)
-                .fillColor(Theme.colors().textPrimary);
-            }
-            .width('100%')
-            .height('100%')
-            .justifyContent(FlexAlign.Center)
-            .borderRadius(TOP_CONTROL_SIZE / 2);
-          }
-        }
-        .width(TOP_CONTROL_SIZE)
-        .height(TOP_CONTROL_SIZE)
-        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-        .onClick(() => {
-          this.openAccount();
-        });
-      } else {
-        // 未登录：primary 登录胶囊保持实心（唯一的主 CTA，需要最强的可发现性；
-        // 如果也铺玻璃材质会和主色抢注意力，且文字自适应宽度不适合固定宽度画布的胶囊宿主）。
-        // 高度与其它顶栏控件统一为 44，Row 承载保证文字垂直居中。
+        // 灰色描边层：盖在材质边缘上（系统材质的高光边是白色），命中穿透不影响点击
+        Row()
+          .width('100%')
+          .height('100%')
+          .borderRadius(TOP_CONTROL_SIZE / 2)
+          .border({ width: Glass.borderWidth(), color: TOP_ICON_BORDER_COLOR })
+          .hitTestBehavior(HitTestMode.None);
+      }
+      .width(TOP_CONTROL_SIZE)
+      .height(TOP_CONTROL_SIZE)
+      // 与搜索胶囊合计 14（搜索自己 10 + 这里 4）
+      .margin({ left: 4 })
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+      .onClick(() => {
+        Router.openPreview();
+      });
+
+      // 未登录：primary 登录胶囊保持实心（唯一的主 CTA，需要最强的可发现性；
+      // 如果也铺玻璃材质会和主色抢注意力，且文字自适应宽度不适合固定宽度画布的胶囊宿主）。
+      // 高度与其它顶栏控件统一为 44，Row 承载保证文字垂直居中。
+      if (this.avatarUrl.length === 0 && this.username.length === 0) {
         Row() {
           Text('登录')
             .fontSize(13)
@@ -578,6 +633,133 @@ export struct HomePage {
   // ---------------------------------------------------------------------------
   // 轮播
   // ---------------------------------------------------------------------------
+
+  /** 内容区宽度（窗口宽 - 左右页边距） */
+  private heroContentWidth(): number {
+    const width: number = this.viewportWidth > 0 ? this.viewportWidth : 360;
+    const content: number = width - Dimens.pagePadding * 2;
+    return content > 0 ? content : 0;
+  }
+
+  /**
+   * Hero 的受限高度：大屏（宽 >= 600）下 16:9 的 banner 会高过窗口 42%，
+   * 这时把高度压到 42% 并保持 16:9（对齐安卓 rememberHomeHeroSpec 的 Constrained 分支）。
+   * 返回 0 表示「不受限」，按全宽 16:9 铺满。
+   */
+  private heroConstrainedHeight(): number {
+    if (this.viewportWidth < HERO_PANEL_MIN_WIDTH) {
+      return 0;
+    }
+    const content: number = this.heroContentWidth();
+    const natural: number = content * 9 / 16;
+    const limit: number = (this.viewportHeight > 0 ? this.viewportHeight : 720) * HERO_HEIGHT_WINDOW_RATIO;
+    if (!(limit < natural)) {
+      return 0;
+    }
+    return limit;
+  }
+
+  /** Banner 宽度：受限布局时按高度反推 16:9，否则占满内容宽 */
+  private heroBannerWidth(): number {
+    const constrained: number = this.heroConstrainedHeight();
+    if (constrained <= 0) {
+      return this.heroContentWidth();
+    }
+    return constrained * 16 / 9;
+  }
+
+  /** 右侧队列面板宽度；0 = 不显示（手机竖屏 / 空间不足） */
+  private heroPanelWidth(): number {
+    const constrained: number = this.heroConstrainedHeight();
+    if (constrained <= 0) {
+      return 0;
+    }
+    const remaining: number = this.heroContentWidth() - this.heroBannerWidth() - HERO_PANEL_SPACING;
+    if (remaining < HERO_PANEL_ITEM_MIN_WIDTH) {
+      return 0;
+    }
+    return remaining > HERO_PANEL_ITEM_MAX_WIDTH ? HERO_PANEL_ITEM_MAX_WIDTH : remaining;
+  }
+
+  /** Banner 高度：受限时用受限高度，否则按 16:9 */
+  private heroHeightValue(): number {
+    const constrained: number = this.heroConstrainedHeight();
+    if (constrained > 0) {
+      return constrained;
+    }
+    return this.heroContentWidth() * 9 / 16;
+  }
+
+  /** 切换轮播到指定页（右侧队列点击 / 圆点共用） */
+  private goHero(index: number): void {
+    if (index < 0 || index >= this.heroSlides.length) {
+      return;
+    }
+    this.heroIndex = index;
+    this.swiperController.changeIndex(index);
+  }
+
+  /**
+   * Hero 右侧「里番新番」队列面板（对齐安卓 HeroQueue）：
+   * 与主轮播同一份数据，一行一条（56 高、缩略图 16:9 + 标题），
+   * 当前项用主题色淡底高亮，点击切主图。仅在宽屏出现。
+   */
+  @Builder
+  heroQueue() {
+    Column() {
+      List({ space: 4 }) {
+        ForEach(this.heroSlides, (slide: HeroSlide, index: number) => {
+          ListItem() {
+            Row() {
+              Image(slide.coverUrl)
+                .width(72)
+                .height(40)
+                .borderRadius(6)
+                .objectFit(ImageFit.Cover)
+                .backgroundColor(Theme.colors().surfaceVariant);
+              Text(slide.title)
+                .fontSize(13)
+                .fontColor(index === this.heroIndex ? Theme.colors().primary : Theme.colors().textSecondary)
+                .fontWeight(index === this.heroIndex ? FontWeight.Medium : FontWeight.Normal)
+                .maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+                .margin({ left: 10 });
+            }
+            .width('100%')
+            .height(HERO_QUEUE_ROW_HEIGHT)
+            .padding({ left: 6, right: 6 })
+            .borderRadius(8)
+            .backgroundColor(index === this.heroIndex ? Theme.colors().primaryContainer : Color.Transparent)
+            .alignItems(VerticalAlign.Center)
+            .onClick(() => {
+              this.goHero(index);
+            });
+          }
+        }, (slide: HeroSlide, index: number) => 'hero_queue_' + index + slide.videoCode)
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .padding(8)
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring);
+    }
+    .width(this.heroPanelWidth())
+    .height(this.heroHeightValue())
+    .borderRadius(Dimens.cardRadius)
+    .backgroundColor(Theme.colors().cardBg)
+    .border({ width: Glass.borderWidth(), color: Theme.colors().glassBorder })
+    .clip(true);
+  }
+
+  /**
+   * 轮播高度：按 16:9 由内容宽度算出（对齐安卓 `fillMaxWidth().aspectRatio(16/9)`）。
+   * 旧实现写死 338vp，与宽度无关 —— 手机竖屏下远高于 16:9，封面被上下裁掉一大块，
+   * 看起来就像"轮播没显示全"。
+   */
+  carouselHeight(): number {
+    return this.heroHeightValue();
+  }
 
   @Builder
   carouselDots() {
@@ -647,7 +829,7 @@ export struct HomePage {
         }, (slide: HeroSlide) => 'hero_' + slide.videoCode + slide.coverUrl);
       }
       .width('100%')
-      .height(CAROUSEL_HEIGHT)
+      .height('100%')
       .autoPlay(true)
       .interval(4000)
       .loop(true)
@@ -665,8 +847,8 @@ export struct HomePage {
       .hitTestBehavior(HitTestMode.None);
     }
     .width('100%')
-    .height(CAROUSEL_HEIGHT)
-    .borderRadius(CAROUSEL_RADIUS)
+    .height('100%')
+    .borderRadius(Dimens.cardRadius)
     .clip(true)
     .shadow(Glass.cardShadow(Theme.colors().glassShadow));
   }
@@ -742,9 +924,7 @@ export struct HomePage {
 
   /** 横向分区行实际展示的卡片（截断到 RAIL_ITEM_LIMIT，避免首屏一次解码过多封面） */
   private railItems(section: HomeSection): HanimeInfo[] {
-    if (section.items.length > RAIL_ITEM_LIMIT) {
-      return section.items.slice(0, RAIL_ITEM_LIMIT);
-    }
+    // 对齐安卓 CategoryRow：整行展示该分类下的全部视频（不再截断到 8 条）
     return section.items;
   }
 
@@ -758,7 +938,7 @@ export struct HomePage {
           Router.openSearchResult(section.title);
         }
       });
-      List({ space: 10 }) {
+      List({ space: 12 }) {
         ForEach(this.railItems(section), (item: HanimeInfo) => {
           ListItem() {
             VideoCard({
@@ -779,7 +959,9 @@ export struct HomePage {
       .edgeEffect(EdgeEffect.Spring);
     }
     .width('100%')
-    .alignItems(HorizontalAlign.Start);
+    .alignItems(HorizontalAlign.Start)
+    // 与安卓 CategoryRow 的外层 padding(vertical = 4dp) 对齐
+    .padding({ top: 4, bottom: 4 });
   }
 
   // ---------------------------------------------------------------------------
@@ -831,6 +1013,21 @@ export struct HomePage {
               .borderRadius(999)
               .onClick(() => {
                 this.openVerify();
+              });
+            // 被拦的常见诱因是被 CF 标记过的 cf_clearance 还挂在 Cookie 里：
+            // 清掉它让 CF 重新签发一次，往往能直接恢复
+            Button('清验证缓存')
+              .fontSize(14)
+              .height(36)
+              .margin({ left: 10 })
+              .backgroundColor(Theme.colors().chipTint)
+              .fontColor(Theme.colors().textSecondary)
+              .border({ width: Glass.borderWidth(), color: Theme.colors().glassBorder })
+              .borderRadius(999)
+              .onClick(() => {
+                CookieStore.getInstance().clearCloudflareCookies();
+                Toast.show('已清除 Cloudflare 验证缓存，正在重试');
+                this.loadHome(true);
               });
           }
         }
@@ -900,102 +1097,69 @@ export struct HomePage {
         .padding({ top: this.headerHeight() });
       } else {
         Refresh({ refreshing: $$this.refreshing, builder: EmptyRefreshHeader }) {
-          Grid() {
-            // 内容内 spacer（跨全部列）：透明占位，随内容一起滚动
-            GridItem() {
+          List() {
+            // 内容内 spacer：透明占位，随内容一起滚动（悬浮顶栏从上方盖住）
+            ListItem() {
               Row()
                 .width('100%')
                 .height(this.topSpacerHeight());
             }
-            .columnStart(0)
-            .columnEnd(this.gridLastColumn());
 
-            if (this.heroSlides.length > 0) {
-              GridItem() {
-                Column() {
-                  this.carouselView();
+            // 轮播：16:9（对齐安卓 BannerCarousel 的 fillMaxWidth().aspectRatio(16/9)），
+            // 左右 12 页边距、上下 6 呼吸；设置页可整体隐藏，隐藏后不留占位（分类行直接接在顶栏 spacer 下）
+            if (!this.homeBannerHidden && this.heroSlides.length > 0) {
+              ListItem() {
+                // 宽屏：banner 受限尺寸 + 右侧「里番新番」队列；手机竖屏：banner 独占一行
+                Row() {
+                  Column() {
+                    this.carouselView();
+                  }
+                  .width(this.heroBannerWidth())
+                  .height(this.heroHeightValue());
+
+                  if (this.heroPanelWidth() > 0) {
+                    Row()
+                      .width(HERO_PANEL_SPACING)
+                      .height(1);
+                    this.heroQueue();
+                  }
                 }
                 .width('100%')
-                .padding({ left: Dimens.pagePadding, right: Dimens.pagePadding, top: 8 });
+                .justifyContent(this.heroPanelWidth() > 0 ? FlexAlign.Start : FlexAlign.Center)
+                .alignItems(VerticalAlign.Center);
               }
-              .columnStart(0)
-              .columnEnd(this.gridLastColumn());
+              .padding({ left: Dimens.pagePadding, right: Dimens.pagePadding, top: 12, bottom: 6 });
             }
 
-            if (this.channels.length > 0) {
-              GridItem() {
-                this.channelChips();
-              }
-              .columnStart(0)
-              .columnEnd(this.gridLastColumn());
-            }
-
-            ForEach(this.gridItems, (item: HanimeInfo, index: number) => {
-              GridItem() {
-                Column() {
-                  VideoCard({
-                    item: item,
-                    cardWidth: 0,
-                    onTap: () => {
-                      Router.openVideo(item.videoCode);
-                    }
-                  });
-                }
-                .width('100%')
-                .padding({
-                  left: this.gridCardLeft(index),
-                  right: this.gridCardRight(index)
-                });
-              }
-            }, (item: HanimeInfo) => 'grid_' + item.videoCode + item.title)
-
-            if (this.gridItems.length > 0) {
-              GridItem() {
-                this.moreButton();
-              }
-              .columnStart(0)
-              .columnEnd(this.gridLastColumn());
-            }
-
-            ForEach(this.extraSections(), (section: HomeSection) => {
-              GridItem() {
+            // 分类行：竖排「标题 + 更多 + 横向 16:9 卡片」，与安卓 CategoryRow 一致
+            ForEach(this.sections, (section: HomeSection) => {
+              ListItem() {
                 this.railSection(section);
               }
-              .columnStart(0)
-              .columnEnd(this.gridLastColumn());
-            }, (section: HomeSection) => 'extra_' + section.title + '_' + section.version)
+            }, (section: HomeSection) => 'home_section_' + section.title + '_' + section.version)
 
-            if (this.heroSlides.length === 0 && this.channels.length === 0) {
-              GridItem() {
+            if (this.sections.length === 0) {
+              ListItem() {
                 Column() {
                   EmptyView({ text: '首页暂时没有内容', hint: '下拉刷新试试' });
                 }
                 .width('100%')
                 .height(420);
               }
-              .columnStart(0)
-              .columnEnd(this.gridLastColumn());
             }
 
             // 底部留白：给悬浮毛玻璃底栏让位，并避开系统导航条
-            GridItem() {
+            ListItem() {
               Row()
                 .width('100%')
                 .height(Dimens.bottomInset + this.navBarHeight);
             }
-            .columnStart(0)
-            .columnEnd(this.gridLastColumn());
           }
-          .columnsTemplate(this.gridTemplate())
-          .columnsGap(Dimens.gap)
-          .rowsGap(Dimens.gap)
           .width('100%')
           .height('100%')
           .scrollBar(BarState.Off)
           .edgeEffect(EdgeEffect.Spring);
         }
-        .width('100%')
-        .height('100%')
         // 跟手比例 1：手指下拉多少、内容就下移多少。系统默认 0.5 时下拉 40 只位移 20，
         // 手感发「黏」、指示器还被吃掉一半（KHenTai GalleryListView.ets:887-889）。
         .pullDownRatio(1)

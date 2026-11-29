@@ -72,6 +72,13 @@ export struct CommentItemView {
   };
   onReport: (comment: VideoComment) => void = () => {
   };
+  /**
+   * 点击「查看更多回复（N）」：把这条主评论交给父页面弹二级面板。
+   * 未接回调（老调用点）时退回原来的就地展开，保证兼容。
+   */
+  onOpenReplies: (comment: VideoComment) => void = (comment: VideoComment) => {
+    this.expandReplies();
+  };
   @StorageLink('themeMode') themeMode: string = 'system';
   /** 当前登录用户名：用于判断「他人评论」（站点评论块没有作者 id，只能按用户名近似判断） */
   @StorageProp('username') accountUsername: string = '';
@@ -362,7 +369,8 @@ export struct CommentItemView {
             .fontColor(Theme.colors().primary)
             .padding({ left: 8, right: 8, top: 6, bottom: 6 })
             .onClick(() => {
-              this.expandReplies();
+              // 二级面板承载全部回复（面板自己按 id 拉最新列表），列表里不再就地撑高
+              this.onOpenReplies(this.comment);
             });
         } else if (this.replyExpanded && this.replyList.length > REPLY_PREVIEW_COUNT) {
           Text('收起回复')
@@ -424,8 +432,10 @@ export struct CommentItemView {
         // 子回复操作行：点赞（与主评论同一个 /commentLike 接口，foreign_type='reply'）+ 举报他人回复
         Row() {
           Row() {
-            Text('👍')
-              .fontSize(10);
+            Image($r('app.media.ic_thumb_up'))
+              .width(11)
+              .height(11)
+              .fillColor(reply.post.likeCommentStatus ? Theme.colors().primary : Theme.colors().textHint);
             Text(reply.thumbUp >= 0 ? '' + reply.thumbUp : '赞')
               .fontSize(10)
               .fontColor(reply.post.likeCommentStatus ? Theme.colors().primary : Theme.colors().textHint)
@@ -510,8 +520,10 @@ export struct CommentItemView {
             Row() {
               // 点赞（站点登录前 thumbUp 为 -1，只显示「赞」）
               Row() {
-                Text('👍')
-                  .fontSize(11);
+                Image($r('app.media.ic_thumb_up'))
+                  .width(12)
+                  .height(12)
+                  .fillColor(this.comment.post.likeCommentStatus ? Theme.colors().primary : Theme.colors().textHint);
                 Text(this.comment.thumbUp >= 0 ? this.comment.thumbUp.toString() : '赞')
                   .fontSize(11)
                   .fontColor(this.comment.post.likeCommentStatus ? Theme.colors().primary : Theme.colors().textHint)

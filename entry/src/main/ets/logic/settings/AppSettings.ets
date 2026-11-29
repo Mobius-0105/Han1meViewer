@@ -20,6 +20,7 @@
  */
 
 import { preferences } from '@kit.ArkData';
+import { CookieStore } from '../net/CookieStore';
 import { common } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { BusinessError } from '@kit.BasicServicesKit';
@@ -47,6 +48,12 @@ const KEY_WATCH_HISTORY_ENABLED: string = 'watchHistoryEnabled';
 const KEY_USE_IMMERSIVE_MATERIAL: string = 'useImmersiveMaterial';
 /** 是否在播放器最底部常显一条细进度条（不随控制层显隐，默认开启） */
 const KEY_PLAYER_BOTTOM_PROGRESS: string = 'playerBottomProgress';
+/** 首页是否隐藏顶部轮播卡片（隐藏后仍保留与轮播同高的上边距） */
+const KEY_HOME_BANNER_HIDDEN: string = 'homeBannerHidden';
+/** 双击左右两侧快进/快退（关闭后双击任意位置 = 播放/暂停） */
+const KEY_DOUBLE_TAP_SEEK: string = 'doubleTapSeekEnabled';
+/** 播放区中间竖滑切换全屏（上滑退出、下滑进入） */
+const KEY_SWIPE_FULLSCREEN: string = 'swipeFullscreenEnabled';
 /** 主题强调色（PuraPily 风格：默认 #007DFF，可切换） */
 const KEY_THEME_COLOR: string = 'themeColor';
 const DEFAULT_THEME_COLOR: string = '#007DFF';
@@ -58,6 +65,13 @@ const DEFAULT_THEME_COLOR: string = '#007DFF';
  * 存 Preferences 并镜像到 AppStorage 同键，EntryAbility 启动时 / 设置页切换时立即应用。
  */
 const KEY_SCREEN_ORIENTATION_LOCK: string = 'screenOrientationLock';
+// 内置 DNS 映射（对齐原版 HDns / DohConfig 的偏好项，键名沿用原版语义）
+const KEY_USE_BUILTIN_HOSTS: string = 'useBuiltInHosts';
+const KEY_CUSTOM_HOSTS: string = 'customHostsData';
+const KEY_USE_DOH: string = 'useDoH';
+const KEY_DOH_PRESET: string = 'dohPreset';
+const KEY_DOH_CUSTOM_URL: string = 'dohCustomUrl';
+const DEFAULT_DOH_PRESET: string = 'alidns';
 const SCREEN_ORIENTATION_SYSTEM: string = 'system';
 const SCREEN_ORIENTATION_PORTRAIT: string = 'portrait';
 const SCREEN_ORIENTATION_LANDSCAPE: string = 'landscape';
@@ -89,9 +103,11 @@ function normalizeScreenOrientationLock(raw: string): ScreenOrientationLock {
 /**
  * 屏幕方向锁设置值 → 系统窗口方向常量。
  *
- * 'system' 用 AUTO_ROTATION（跟随传感器自动旋转，且受控制中心「旋转锁定」开关约束）；
- * 不再使用 AUTO_ROTATION_RESTRICTED —— 它在部分窗口 / 设备组合下会让方向切换与系统栏
- * 恢复时序互相干扰（横屏后状态栏不回来）。另外两档为硬锁。
+ * 'system' 用 AUTO_ROTATION_RESTRICTED：它是**受控制中心「旋转锁定」开关约束**的那个档位，
+ * 系统锁定打开时页面不会跟着传感器转横屏。之前用 AUTO_ROTATION 时锁定开关形同无效 ——
+ * 因为 AUTO_ROTATION 是"忽略旋转锁定、永远跟随传感器"（这一点和 Android 的直觉相反）。
+ * 早先担心 RESTRICTED 会让"横屏后状态栏回不来"，现在退出全屏有 320ms 的二次系统栏恢复兜底，
+ * 这个副作用已经消除。另外两档为硬锁。
  */
 export function preferredOrientationOf(lock: string): window.Orientation {
   if (lock === SCREEN_ORIENTATION_PORTRAIT) {
@@ -100,7 +116,7 @@ export function preferredOrientationOf(lock: string): window.Orientation {
   if (lock === SCREEN_ORIENTATION_LANDSCAPE) {
     return window.Orientation.LANDSCAPE;
   }
-  return window.Orientation.AUTO_ROTATION;
+  return window.Orientation.AUTO_ROTATION_RESTRICTED;
 }
 
 /**
@@ -160,9 +176,23 @@ export class AppSettings {
   private watchHistoryEnabled: boolean = true;
   private useImmersiveMaterial: boolean = true;
   private playerBottomProgress: boolean = true;
+  /** 首页隐藏轮播卡片 */
+  private homeBannerHidden: boolean = false;
+  private doubleTapSeekEnabled: boolean = true;
+  private swipeFullscreenEnabled: boolean = true;
   private themeColor: string = DEFAULT_THEME_COLOR;
   /** 屏幕方向锁：'system'（默认）/ 'portrait' / 'landscape' */
   private screenOrientationLock: ScreenOrientationLock = 'system';
+  /** 应用内置 Hosts（站点域名 → 内置/自定义 IP） */
+  private useBuiltInHosts: boolean = false;
+  /** 自定义 Hosts：逗号分隔的 IP 列表，空 = 用内置 Cloudflare IP */
+  private customHosts: string = '';
+  /** 使用 DoH 解析（与内置 Hosts 互斥） */
+  private useDoH: boolean = false;
+  /** DoH 预设：alidns / dnspod / cloudflare / custom */
+  private dohPreset: string = DEFAULT_DOH_PRESET;
+  /** 自定义 DoH URL（dohPreset === 'custom' 时使用） */
+  private dohCustomUrl: string = '';
 
   private constructor() {
     // 先同步写入默认值：EntryAbility 在 onCreate 里调用 initApp()，异步读盘完成前
@@ -219,8 +249,14 @@ export class AppSettings {
 
   setUserAgent(value: string): void {
     const trimmed: string = value.trim();
-    this.userAgent = trimmed.length > 0 ? trimmed : DEFAULT_USER_AGENT;
+    const next: string = trimmed.length > 0 ? trimmed : DEFAULT_USER_AGENT;
+    const changed: boolean = next !== this.userAgent;
+    this.userAgent = next;
     this.persist(KEY_USER_AGENT, this.userAgent);
+    if (changed) {
+      // cf_clearance 与 UA 绑定：UA 变了旧通行证即失效，留着只会让 CF 更频繁质询
+      CookieStore.getInstance().clearCloudflareCookies();
+    }
   }
 
   getBackupCdn(): boolean {
@@ -260,6 +296,10 @@ export class AppSettings {
   setScreenOrientationLock(value: string): void {
     this.screenOrientationLock = normalizeScreenOrientationLock(value);
     AppStorage.setOrCreate<string>('screenOrientationLock', this.screenOrientationLock);
+    AppStorage.setOrCreate<boolean>('useBuiltInHosts', this.useBuiltInHosts);
+    AppStorage.setOrCreate<string>('customHosts', this.customHosts);
+    AppStorage.setOrCreate<boolean>('useDoH', this.useDoH);
+    AppStorage.setOrCreate<string>('dohPreset', this.dohPreset);
     this.persist(KEY_SCREEN_ORIENTATION_LOCK, this.screenOrientationLock);
   }
 
@@ -353,12 +393,45 @@ export class AppSettings {
   setPlayerBottomProgress(value: boolean): void {
     this.playerBottomProgress = value;
     AppStorage.setOrCreate<boolean>('playerBottomProgress', this.playerBottomProgress);
+    AppStorage.setOrCreate<boolean>('homeBannerHidden', this.homeBannerHidden);
+    AppStorage.setOrCreate<boolean>('doubleTapSeekEnabled', this.doubleTapSeekEnabled);
+    AppStorage.setOrCreate<boolean>('swipeFullscreenEnabled', this.swipeFullscreenEnabled);
     this.persist(KEY_PLAYER_BOTTOM_PROGRESS, this.playerBottomProgress);
   }
 
   // ---------------------------------------------------------------------------
   // 隐私
   // ---------------------------------------------------------------------------
+
+  getHomeBannerHidden(): boolean {
+    return this.homeBannerHidden;
+  }
+
+  setHomeBannerHidden(value: boolean): void {
+    this.homeBannerHidden = value;
+    this.persist(KEY_HOME_BANNER_HIDDEN, value);
+    AppStorage.setOrCreate<boolean>('homeBannerHidden', value);
+  }
+
+  getDoubleTapSeekEnabled(): boolean {
+    return this.doubleTapSeekEnabled;
+  }
+
+  setDoubleTapSeekEnabled(value: boolean): void {
+    this.doubleTapSeekEnabled = value;
+    this.persist(KEY_DOUBLE_TAP_SEEK, value);
+    AppStorage.setOrCreate<boolean>('doubleTapSeekEnabled', value);
+  }
+
+  getSwipeFullscreenEnabled(): boolean {
+    return this.swipeFullscreenEnabled;
+  }
+
+  setSwipeFullscreenEnabled(value: boolean): void {
+    this.swipeFullscreenEnabled = value;
+    this.persist(KEY_SWIPE_FULLSCREEN, value);
+    AppStorage.setOrCreate<boolean>('swipeFullscreenEnabled', value);
+  }
 
   getWatchHistoryEnabled(): boolean {
     return this.watchHistoryEnabled;
@@ -394,6 +467,75 @@ export class AppSettings {
   }
 
   // ---------------------------------------------------------------------------
+  // 内置 DNS 映射（对齐原版 HDns / DohConfig）
+  // ---------------------------------------------------------------------------
+
+  getUseBuiltInHosts(): boolean {
+    return this.useBuiltInHosts;
+  }
+
+  /**
+   * 开关「应用内置 Hosts」。
+   * 与原版一致：**与 DoH 互斥** —— 打开它就把 DoH 关掉（原版 doh_conflict_message）。
+   * 规则的实际注册由 NetworkDns.applyDnsRules() 完成，这里只落配置。
+   */
+  setUseBuiltInHosts(value: boolean): void {
+    this.useBuiltInHosts = value;
+    if (value && this.useDoH) {
+      this.useDoH = false;
+      this.persist(KEY_USE_DOH, false);
+    }
+    this.persist(KEY_USE_BUILTIN_HOSTS, value);
+    AppStorage.setOrCreate<boolean>('useBuiltInHosts', value);
+    AppStorage.setOrCreate<boolean>('useDoH', this.useDoH);
+  }
+
+  getCustomHosts(): string {
+    return this.customHosts;
+  }
+
+  setCustomHosts(value: string): void {
+    this.customHosts = value;
+    this.persist(KEY_CUSTOM_HOSTS, value);
+    AppStorage.setOrCreate<string>('customHosts', value);
+  }
+
+  getUseDoH(): boolean {
+    return this.useDoH;
+  }
+
+  /** 开关 DoH（与内置 Hosts 互斥：打开时自动关掉内置 Hosts） */
+  setUseDoH(value: boolean): void {
+    this.useDoH = value;
+    if (value && this.useBuiltInHosts) {
+      this.useBuiltInHosts = false;
+      this.persist(KEY_USE_BUILTIN_HOSTS, false);
+    }
+    this.persist(KEY_USE_DOH, value);
+    AppStorage.setOrCreate<boolean>('useDoH', value);
+    AppStorage.setOrCreate<boolean>('useBuiltInHosts', this.useBuiltInHosts);
+  }
+
+  getDohPreset(): string {
+    return this.dohPreset;
+  }
+
+  setDohPreset(value: string): void {
+    this.dohPreset = value;
+    this.persist(KEY_DOH_PRESET, value);
+    AppStorage.setOrCreate<string>('dohPreset', value);
+  }
+
+  getDohCustomUrl(): string {
+    return this.dohCustomUrl;
+  }
+
+  setDohCustomUrl(value: string): void {
+    this.dohCustomUrl = value;
+    this.persist(KEY_DOH_CUSTOM_URL, value);
+  }
+
+  // ---------------------------------------------------------------------------
   // 内部：Preferences 读写 / AppStorage 同步
   // ---------------------------------------------------------------------------
 
@@ -415,9 +557,17 @@ export class AppSettings {
     this.watchHistoryEnabled = this.readBoolean(KEY_WATCH_HISTORY_ENABLED, true);
     this.useImmersiveMaterial = this.readBoolean(KEY_USE_IMMERSIVE_MATERIAL, true);
     this.playerBottomProgress = this.readBoolean(KEY_PLAYER_BOTTOM_PROGRESS, true);
+    this.homeBannerHidden = this.readBoolean(KEY_HOME_BANNER_HIDDEN, false);
+    this.doubleTapSeekEnabled = this.readBoolean(KEY_DOUBLE_TAP_SEEK, true);
+    this.swipeFullscreenEnabled = this.readBoolean(KEY_SWIPE_FULLSCREEN, true);
     this.themeColor = this.readString(KEY_THEME_COLOR, DEFAULT_THEME_COLOR);
     this.screenOrientationLock =
       normalizeScreenOrientationLock(this.readString(KEY_SCREEN_ORIENTATION_LOCK, SCREEN_ORIENTATION_SYSTEM));
+    this.useBuiltInHosts = this.readBoolean(KEY_USE_BUILTIN_HOSTS, false);
+    this.customHosts = this.readString(KEY_CUSTOM_HOSTS, '');
+    this.useDoH = this.readBoolean(KEY_USE_DOH, false);
+    this.dohPreset = this.readString(KEY_DOH_PRESET, DEFAULT_DOH_PRESET);
+    this.dohCustomUrl = this.readString(KEY_DOH_CUSTOM_URL, '');
   }
 
   /** 把设置值灌入 AppStorage（供 @StorageLink/@StorageProp 使用）。 */
@@ -435,6 +585,10 @@ export class AppSettings {
     AppStorage.setOrCreate<boolean>('playerBottomProgress', this.playerBottomProgress);
     AppStorage.setOrCreate<string>('themeColor', this.themeColor);
     AppStorage.setOrCreate<string>('screenOrientationLock', this.screenOrientationLock);
+    AppStorage.setOrCreate<boolean>('useBuiltInHosts', this.useBuiltInHosts);
+    AppStorage.setOrCreate<string>('customHosts', this.customHosts);
+    AppStorage.setOrCreate<boolean>('useDoH', this.useDoH);
+    AppStorage.setOrCreate<string>('dohPreset', this.dohPreset);
   }
 
   private readString(key: string, defValue: string): string {

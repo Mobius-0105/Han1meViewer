@@ -83,6 +83,9 @@ export class CommentPanelHandle {
   /** 取消回复模式（父页面输入条点「取消回复」） */
   cancelReply: () => void = () => {
   };
+  /** 回到评论列表顶部（父页面右下角「回顶」圆钮） */
+  scrollToTop: () => void = () => {
+  };
 }
 
 @Component
@@ -97,6 +100,9 @@ export struct CommentSection {
   /** 父页面每次下拉刷新 +1，用来触发评论区一起刷新 */
   @Prop @Watch('onReloadTokenChanged') reloadToken: number = 0;
   onCommentCountChange: (count: number) => void = () => {
+  };
+  /** 打开某条主评论的「回复」二级面板（由父页面渲染面板） */
+  onOpenReplies: (target: VideoComment) => void = () => {
   };
   /**
    * 宽屏右栏内嵌模式（默认 false 保持旧行为）：
@@ -148,6 +154,8 @@ export struct CommentSection {
   private disposed: boolean = false;
   /** 举报请求是否在途（防连点；举报无乐观 UI，成功后只 Toast） */
   private reportBusy: boolean = false;
+  /** 内嵌模式的滚动控制器（供父页面「回顶」按钮使用） */
+  private scroller: Scroller = new Scroller();
 
   aboutToAppear(): void {
     if (this.embedded) {
@@ -157,6 +165,9 @@ export struct CommentSection {
       };
       this.panelHandle.cancelReply = () => {
         this.cancelReply();
+      };
+      this.panelHandle.scrollToTop = () => {
+        this.scrollToTop();
       };
     }
     this.loadFirst();
@@ -168,6 +179,15 @@ export struct CommentSection {
 
   onReloadTokenChanged(): void {
     this.loadFirst();
+  }
+
+  /** 滚到评论列表顶部（列表可能还没渲染，捕获异常即可） */
+  scrollToTop(): void {
+    try {
+      this.scroller.scrollEdge(Edge.Top);
+    } catch (e) {
+      // 列表尚未挂载时忽略
+    }
   }
 
   userId(): string {
@@ -565,6 +585,9 @@ export struct CommentSection {
           },
           onReport: (target: VideoComment) => {
             this.reportComment(target);
+          },
+          onOpenReplies: (target: VideoComment) => {
+            this.onOpenReplies(target);
           }
         });
       }, (comment: VideoComment) => commentKey(comment));
@@ -653,7 +676,7 @@ export struct CommentSection {
   build() {
     if (this.embedded) {
       // 宽屏右栏：只负责「独立滚动的列表」，悬浮输入框 / 刷新圆钮由视频详情页提供
-      Scroll() {
+      Scroll(this.scroller) {
         Column() {
           this.listContent();
         }

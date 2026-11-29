@@ -421,8 +421,10 @@ export struct SubscriptionPage {
   loginHint() {
     Column() {
       Column() {
-        Text('🔒')
-          .fontSize(34);
+        Image($r('app.media.ic_lock'))
+          .width(34)
+          .height(34)
+          .fillColor(Theme.colors().textHint);
         Text('登录后可查看订阅的作者与更新')
           .fontSize(Dimens.bodySize)
           .fontColor(Theme.colors().textSecondary)

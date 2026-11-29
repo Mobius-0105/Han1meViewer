@@ -126,6 +126,31 @@ export interface Playlist {
   video: HanimeInfo[];
 }
 
+/** 新番预告单条（对应上游 HanimePreview.PreviewInfo） */
+export interface PreviewItem {
+  /** 影片编号（预览区块的 id，可能为空 —— 未上线的新番只有外链） */
+  videoCode: string;
+  title: string;
+  videoTitle: string;
+  coverUrl: string;
+  brand: string;
+  releaseDate: string;
+  introduction: string;
+  tags: string[];
+  relatedPics: string[];
+}
+
+/** 按月的新番预告页（GET /previews/{yyyyMM}） */
+export interface PreviewMonth {
+  /** yyyyMM */
+  dateCode: string;
+  /** 站点是否提供上一月 / 下一月 */
+  hasPrevious: boolean;
+  hasNext: boolean;
+  headerPicUrl: string;
+  items: PreviewItem[];
+}
+
 /** 视频详情 */
 export interface HanimeVideo {
   videoCode: string;

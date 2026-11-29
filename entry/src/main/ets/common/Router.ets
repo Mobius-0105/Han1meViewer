@@ -23,6 +23,10 @@ export const ROUTE_LOGIN: string = 'login';
 export const ROUTE_WEB: string = 'web';
 export const ROUTE_FAVORITES: string = 'favorites';
 export const ROUTE_HISTORY: string = 'history';
+/** 本地收藏页（独立表 local_favorites） */
+export const ROUTE_LOCAL_FAVORITES: string = 'localFavorites';
+/** 里番新番页（按月，GET /previews/{yyyyMM}） */
+export const ROUTE_PREVIEW: string = 'preview';
 export const ROUTE_ADVANCED_SEARCH: string = 'advancedSearch';
 export const ROUTE_PLAYLISTS: string = 'playlists';
 export const ROUTE_PLAYLIST_DETAIL: string = 'playlistDetail';
@@ -108,6 +112,16 @@ export class Router {
 
   static openHistory(): void {
     Router.push(ROUTE_HISTORY, new RouteParam());
+  }
+
+  /** 里番新番页（按月预告） */
+  static openPreview(): void {
+    Router.push(ROUTE_PREVIEW, new RouteParam());
+  }
+
+  /** 本地收藏页：本地私有书签（local_favorites 表），不需要登录 */
+  static openLocalFavorites(): void {
+    Router.push(ROUTE_LOCAL_FAVORITES, new RouteParam());
   }
 
   static openAdvancedSearch(): void {

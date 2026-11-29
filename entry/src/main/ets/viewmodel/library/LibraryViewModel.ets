@@ -27,6 +27,11 @@ export const FAVORITES_MODE_ONLINE: string = 'online';
 export const FAVORITES_MODE_WATCH_LATER: string = 'watchLater';
 
 /**
+ * 历史遗留：本地收藏曾有独立页面承载（ROUTE_LOCAL_FAVORITES → LocalFavoritesPage），
+ * 走的是独立表 local_favorites，不再经过 FavoritesPage。此常量仅为兼容保留，勿再使用。
+ */
+
+/**
  * FavoritesPage 的“站点收藏 / 站点稍后再看”在线模式标记（透传在 RouteParam.title）。
  *
  * 与本地模式的区别：数据来自站点账号（需要登录），不是本机 LocalRepo；

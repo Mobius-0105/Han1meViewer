@@ -27,6 +27,7 @@ import { ParsedSetCookie, hostOfUrl, parseResponseCookies } from '../../core/uti
 import { isSuccessStatus, rewriteOrigin } from '../../core/util/SiteFailoverPolicy';
 import { CookieStore } from './CookieStore';
 import { NetworkError } from './Errors';
+import { resolveDohUrl } from './NetworkDns';
 
 /** 请求结果（ResponseGuard/HanimeApi 使用；headers 的键统一小写） */
 export interface HttpResult {
@@ -203,7 +204,9 @@ export class HttpClient {
     body: string,
     extraHeaders: Record<string, string>
   ): Promise<HttpResult> {
-    const header: Record<string, string> = this.buildHeaders(url, extraHeaders);
+    // GET 视为「文档导航」，其余（POST 表单）视为同源 XHR —— 决定 sec-fetch-* 与 Referer
+    const isNavigation: boolean = method === http.RequestMethod.GET;
+    const header: Record<string, string> = this.buildHeaders(url, extraHeaders, isNavigation);
     // 只对 GET 使用 HTTP 缓存：避免登录/评论等写操作被缓存影响。
     const useCache: boolean = method === http.RequestMethod.GET;
     const options: http.HttpRequestOptions = {
@@ -214,6 +217,12 @@ export class HttpClient {
       readTimeout: TIMEOUT_MS,
       usingCache: useCache
     };
+    // DoH（设置页「使用 DoH」开启时）：交给系统 netstack 用自己的 DoH 客户端解析域名，
+    // 等价于原版 OkHttp 的 DnsOverHttps —— 只在请求层生效，不改全局系统 DNS。
+    const dohUrl: string = resolveDohUrl();
+    if (dohUrl.length > 0) {
+      options.dnsOverHttps = dohUrl;
+    }
     if (body.length > 0) {
       options.extraData = body;
     }
@@ -340,12 +349,27 @@ export class HttpClient {
     }
   }
 
-  /** 组装默认头 + Cookie + 调用方额外头（调用方优先） */
-  private buildHeaders(url: string, extra: Record<string, string>): Record<string, string> {
+  /**
+   * 组装默认头 + Cookie + 调用方额外头（调用方优先）。
+   *
+   * ⚠️ 这里刻意**不再伪造 sec-ch-ua / Sec-Fetch-* 等 Chrome client hints**：
+   * 上一版为了“看起来像浏览器”补了这些头，结果 CF 反而从「质询」升级成「IP 拦截页」——
+   * 因为 UA 声称 Chrome 149，但 TLS / HTTP2 指纹来自 HarmonyOS netstack，两者不自洽，
+   * 属于典型的伪装客户端特征，评分比“老老实实的非浏览器客户端”更低。
+   * 现在只保留一条对 CF 有益、且不会自相矛盾的头：同源写操作带 Referer。
+   */
+  private buildHeaders(url: string, extra: Record<string, string>, isNavigation: boolean): Record<string, string> {
     const headers: Record<string, string> = {};
     headers['User-Agent'] = this.userAgent;
     headers['Accept-Language'] = ACCEPT_LANGUAGE;
     headers['Accept'] = ACCEPT_HTML;
+    if (!isNavigation) {
+      // 同源 XHR（收藏 / 评论 / 点赞等）：带 Referer 更接近真实浏览器行为，且不与指纹冲突
+      const origin: string = this.originOf(url);
+      if (origin.length > 0) {
+        headers['Referer'] = origin + '/';
+      }
+    }
     try {
       const cookie: string = CookieStore.getInstance().getCookieHeader(url);
       if (cookie.length > 0) {
@@ -361,6 +385,18 @@ export class HttpClient {
       headers[keys[i]] = extra[keys[i]];
     }
     return headers;
+  }
+
+  /** 取 URL 的 origin（scheme://host[:port]），用于拼 Referer */
+  private originOf(url: string): string {
+    const schemeEnd: number = url.indexOf('://');
+    if (schemeEnd < 0) {
+      return '';
+    }
+    const rest: string = url.substring(schemeEnd + 3);
+    const slash: number = rest.indexOf('/');
+    const hostPart: string = slash >= 0 ? rest.substring(0, slash) : rest;
+    return url.substring(0, schemeEnd + 3) + hostPart;
   }
 
   private withHeader(

@@ -1,12 +1,13 @@
 import { AbilityConstant, Configuration, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { fileIo } from '@kit.CoreFileKit';
 import { AppSettings, applyScreenOrientationLock } from '../logic/settings/AppSettings';
 import { AppDb } from '../logic/db/AppDb';
 import { AppState } from '../logic/state/AppState';
 import { initNetwork } from '../logic/net/NetFacade';
 import { HanimeApi } from '../logic/net/HanimeApi';
-import { SiteFailover } from '../logic/net/SiteFailover';
+import { applyDnsRules } from '../logic/net/NetworkDns';
 import { Disclaimer } from '../common/Disclaimer';
 import { Theme } from '../common/Theme';
 
@@ -41,8 +42,25 @@ export default class EntryAbility extends UIAbility {
     }
     // 网络层参数必须在设置读取完成后应用，否则冷启动会退回默认站点 / UA。
     HanimeApi.getInstance().configure(settings.getBaseUrl(), settings.getUserAgent(), settings.getBackupCdn());
-    // 站点加载失败自动切换备用站点：注册 HttpFailoverHook（必须在 configure 之后、首个请求之前）。
-    SiteFailover.install();
+    // 历史遗留清理：v1.31.6/v1.31.7 曾在 cacheDir 下写过整片视频缓存，
+    // 现已回退为「只保留内存缓冲」，这里把旧目录整个删掉（不留跨版本垃圾）。
+    try {
+      const legacyDir: string = this.context.cacheDir + '/media_cache';
+      if (fileIo.accessSync(legacyDir)) {
+        fileIo.rmdirSync(legacyDir);
+      }
+    } catch (e) {
+      hilog.warn(0x0000, TAG, 'cleanup legacy media cache skipped');
+    }
+    // 站点自动切换已关闭（用户要求）：不再注册 HttpFailoverHook，
+    // 请求失败就是失败，站点域名只由用户在设置页 / 首页手动切换。
+    // 内置 Hosts：设置读取完成后把 app 级自定义 DNS 规则注册进 netstack（关着则等于清空旧规则）。
+    // 必须在首个请求之前完成，否则冷启动第一个请求仍走系统解析。
+    try {
+      await applyDnsRules();
+    } catch (e) {
+      hilog.error(0x0000, TAG, 'apply dns rules failed');
+    }
     // 数据库初始化放在 finally 保障里：即使上面某步异常，也一定会执行（避免 AppDb.ready 永久 pending）。
     try {
       await AppDb.getInstance().init(this.context);

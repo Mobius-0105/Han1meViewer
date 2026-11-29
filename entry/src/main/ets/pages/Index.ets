@@ -13,6 +13,8 @@ import {
   ROUTE_WEB,
   ROUTE_FAVORITES,
   ROUTE_HISTORY,
+  ROUTE_LOCAL_FAVORITES,
+  ROUTE_PREVIEW,
   ROUTE_ADVANCED_SEARCH,
   ROUTE_PLAYLISTS,
   ROUTE_PLAYLIST_DETAIL,
@@ -31,6 +33,8 @@ import { SearchResultPage } from './search/SearchResultPage';
 import { AdvancedSearchPage } from './search/AdvancedSearchPage';
 import { FavoritesPage } from './library/FavoritesPage';
 import { HistoryPage } from './library/HistoryPage';
+import { LocalFavoritesPage } from './library/LocalFavoritesPage';
+import { PreviewPage } from './preview/PreviewPage';
 import { PlaylistsPage } from './library/PlaylistsPage';
 import { PlaylistDetailPage } from './library/PlaylistDetailPage';
 import { UserAccountPage } from './library/UserAccountPage';
@@ -344,6 +348,10 @@ function PageMap(name: string, param: object) {
         WebPage({ p: param as RouteParam });
       } else if (name === ROUTE_FAVORITES) {
         FavoritesPage({ p: param as RouteParam });
+      } else if (name === ROUTE_PREVIEW) {
+        PreviewPage({ p: param as RouteParam });
+      } else if (name === ROUTE_LOCAL_FAVORITES) {
+        LocalFavoritesPage({ p: param as RouteParam });
       } else if (name === ROUTE_HISTORY) {
         HistoryPage({ p: param as RouteParam });
       } else if (name === ROUTE_ADVANCED_SEARCH) {
@@ -786,7 +794,8 @@ struct Index {
             }
             .scrollable(false)
             .barHeight(this.barHeightValue)
-            .animationDuration(220)
+            // Tab 之间切换不做滑动动画（只保留底栏自身高度变化的过渡）
+            .animationDuration(0)
             .barOverlap(true)
             .backgroundColor(Color.Transparent)
             .barFloatingStyle({
@@ -840,6 +849,7 @@ struct Index {
       if (this.showDisclaimer) {
         this.DisclaimerDialog();
       }
+
     }
     .width('100%')
     .height('100%')

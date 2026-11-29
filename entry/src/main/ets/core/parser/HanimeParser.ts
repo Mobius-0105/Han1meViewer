@@ -21,6 +21,8 @@
  */
 
 import {
+  PreviewItem,
+  PreviewMonth,
   Artist,
   Banner,
   HanimeInfo,
@@ -911,6 +913,75 @@ function parseArtist(body: HtmlNode): Artist | null {
     isSubscribed: isSubscribed
   };
   return artist;
+}
+
+/**
+ * 解析「新番预告」页（GET `/previews/{yyyyMM}`，对齐上游 Parser.getHanimePreview）。
+ *
+ * 结构：`div.content-padding > div` 两个一组 —— 奇数项是信息块（id = 影片编号、h4 标题、
+ * `.preview-info-cover img` 封面、`.preview-info-content-padding` 里的副标题 / 厂牌 / 发售日），
+ * 偶数项是详情块（h5 简介、`.single-video-tag a` 标签、`.preview-image-modal-trigger` 预览图）。
+ * 上下月开关在 `.hidden-md hidden-lg` 里的左右两个 div。
+ */
+export function parsePreviewPage(html: string, baseUrl: string, dateCode: string): PreviewMonth {
+  const page: PreviewMonth = {
+    dateCode: dateCode,
+    hasPrevious: false,
+    hasNext: false,
+    headerPicUrl: '',
+    items: []
+  };
+  const doc: HtmlDocument = parseHtml(html, baseUrl);
+  const body: HtmlNode = doc.body();
+
+  const blocks: HtmlNode[] = body.select('div[class=content-padding] > div');
+  for (let i: number = 0; i + 1 < blocks.length; i += 2) {
+    const info: HtmlNode = blocks[i];
+    const detail: HtmlNode = blocks[i + 1];
+    const contentBox: HtmlNode | null = info.selectFirst('div[class=preview-info-content-padding]');
+    const h5s: HtmlNode[] = contentBox !== null ? contentBox.select('h5') : [];
+    const tags: string[] = [];
+    const tagNodes: HtmlNode[] = detail.select('div[class=single-video-tag] > a');
+    for (let t: number = 0; t < tagNodes.length; t++) {
+      const text: string = textOf(tagNodes[t]).trim();
+      if (text.length > 0) {
+        tags.push(text);
+      }
+    }
+    const pics: string[] = [];
+    const picNodes: HtmlNode[] = detail.select('img[class=preview-image-modal-trigger]');
+    for (let k: number = 0; k < picNodes.length; k++) {
+      const url: string = absOrRaw(picNodes[k], 'src');
+      if (url.length > 0) {
+        pics.push(url);
+      }
+    }
+    const item: PreviewItem = {
+      videoCode: attrOf(info, 'id').trim(),
+      title: textOf(info.selectFirst('h4')).trim(),
+      videoTitle: contentBox !== null ? textOf(contentBox.selectFirst('h4')).trim() : '',
+      coverUrl: absOrRaw(info.selectFirst('div[class=preview-info-cover] > img'), 'src'),
+      brand: contentBox !== null ? textOf(contentBox.selectFirst('h5 > a')).trim() : '',
+      releaseDate: h5s.length > 1 ? ownTextOf(h5s[1]).trim() : '',
+      introduction: textOf(detail.selectFirst('h5')).trim(),
+      tags: tags,
+      relatedPics: pics
+    };
+    if (item.title.length === 0 && item.coverUrl.length === 0) {
+      continue;
+    }
+    page.items.push(item);
+  }
+
+  const headerWrapper: HtmlNode | null = body.selectFirst('div[id=player-div-wrapper]');
+  page.headerPicUrl = absOrRaw(headerWrapper !== null ? headerWrapper.selectFirst('img') : null, 'src');
+
+  const nav: HtmlNode | null = body.selectFirst('div[class~="hidden-md hidden-lg"]');
+  if (nav !== null) {
+    page.hasPrevious = nav.select('div[style*=left]').length > 0;
+    page.hasNext = nav.select('div[style*=right]').length > 0;
+  }
+  return page;
 }
 
 /** 解析"我的清单"勾选框 */

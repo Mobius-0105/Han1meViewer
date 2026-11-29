@@ -81,6 +81,14 @@ function buildEntries(): LibraryEntry[] {
   favorites.requiresLogin = true;
   entries.push(favorites);
 
+  // 本地收藏：本机数据，不需要登录（与上面「收藏」的站点 like 是两套东西）
+  const localFavorites: LibraryEntry = new LibraryEntry();
+  localFavorites.key = 'localFavorites';
+  localFavorites.title = '本地收藏';
+  localFavorites.desc = '仅保存在本机，不需要登录';
+  localFavorites.requiresLogin = false;
+  entries.push(localFavorites);
+
   const watchLater: LibraryEntry = new LibraryEntry();
   watchLater.key = 'watchLater';
   watchLater.title = '稍后再看';
@@ -216,6 +224,9 @@ export struct ContentLibraryPage {
     if (key === 'favorites') {
       return $r('app.media.ic_heart');
     }
+    if (key === 'localFavorites') {
+      return $r('app.media.ic_star');
+    }
     if (key === 'watchLater') {
       return $r('app.media.ic_star');
     }
@@ -268,6 +279,11 @@ export struct ContentLibraryPage {
     this.openOnlineList(FAVORITES_MODE_ONLINE_LIKES);
   }
 
+  /** 打开「本地收藏」：FavoritesPage 的本地模式（本机 LocalRepo，不需要登录） */
+  private openLocalFavorites(): void {
+    Router.openLocalFavorites();
+  }
+
   /** 打开「稍后再看」：复用 FavoritesPage 的站点在线稍后再看模式（user/{id}/saves） */
   private openOnlineWatchLater(): void {
     this.openOnlineList(FAVORITES_MODE_ONLINE_WATCH_LATER);
@@ -285,6 +301,10 @@ export struct ContentLibraryPage {
     // 登录成功后通过 @StorageLink('loggedIn') 自动加载），避免“点进去是空的本地库”。
     if (entry.key === 'favorites') {
       this.openOnlineLikes();
+      return;
+    }
+    if (entry.key === 'localFavorites') {
+      this.openLocalFavorites();
       return;
     }
     if (entry.key === 'watchLater') {

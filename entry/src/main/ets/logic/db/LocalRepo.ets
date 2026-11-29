@@ -56,6 +56,27 @@ export class LocalRepo {
   }
 
   // ---------------------------------------------------------------------------
+  // 本地收藏（私有书签）：独立表 local_favorites，与站点收藏镜像互不影响
+  // ---------------------------------------------------------------------------
+
+  async setLocalFavorite(item: LocalVideoRecord, favorite: boolean): Promise<void> {
+    const db: AppDb = AppDb.getInstance();
+    if (favorite) {
+      await db.addLocalFavorite(item);
+    } else {
+      await db.removeLocalFavorite(item.videoCode);
+    }
+  }
+
+  async isLocalFavorited(videoCode: string): Promise<boolean> {
+    return AppDb.getInstance().isLocalFavorite(videoCode);
+  }
+
+  async listLocalFavoritesSorted(): Promise<LocalVideoRecord[]> {
+    return AppDb.getInstance().listLocalFavorites();
+  }
+
+  // ---------------------------------------------------------------------------
   // 稍后再看
   // ---------------------------------------------------------------------------
 

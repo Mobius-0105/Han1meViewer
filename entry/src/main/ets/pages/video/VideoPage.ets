@@ -128,6 +128,7 @@ import {
   Playlist,
   SearchPage,
   SearchRequest,
+  VideoComment,
   emptyHanimeVideo
 } from '../../core/model/Models';
 import { buildWatchUrl } from '../../core/util/Urls';
@@ -151,6 +152,7 @@ import {
 } from '../../viewmodel/video/VideoUiUtils';
 import { CommentInputBar } from './CommentInputBar';
 import { CommentPanelHandle, CommentSection } from './CommentSection';
+import { ReplyPanel } from './ReplyPanel';
 import { InlinePlayer, InlinePlayerHandle } from './InlinePlayer';
 import { ErrorStateView, InlineEmptyRow, InlineErrorRow, InlineLoadingRow } from './StateViews';
 import { RelatedVideoCard } from './RelatedVideoCard';
@@ -462,6 +464,14 @@ export struct VideoPage {
   @State rateBusy: boolean = false;
   /** 关注作者请求在途（防连点；乐观更新，失败回滚） */
   @State subBusy: boolean = false;
+  /**
+   * 本地收藏状态（独立表 local_favorites，与站点账号、站点收藏镜像都无关）。
+   * 与「收藏」按钮的区别：收藏 = 站点 like（需登录）+ 镜像写 favorites 表；
+   * 本地收藏只写 local_favorites，内容库「本地收藏」入口读的就是这张表。
+   */
+  @State localFav: boolean = false;
+  /** 本地收藏请求在途（本地库写是异步的，防连点） */
+  private localBusy: boolean = false;
   @State introExpanded: boolean = false;
   @State commentCount: number = 0;
   @State commentReloadToken: number = 0;
@@ -480,6 +490,8 @@ export struct VideoPage {
    * （全屏遮罩 + 居中沉浸材质面板）。开合动画由该节点的 transition 承担，这里只做挂载 / 卸载。
    */
   @State commentSortMenuOpen: boolean = false;
+  /** 「回复」二级面板：打开时持有那条主评论（null = 关闭） */
+  @State replyPanelComment: VideoComment | null = null;
   /** 当前 Tab：0 = 简介，1 = 评论，2 = 相关推荐 */
   @State contentTab: number = 0;
   /** 视频画幅（宽 / 高），由 InlinePlayer 的 videoSizeChange 回调更新 */
@@ -603,6 +615,8 @@ export struct VideoPage {
    * 不可用时没有可依赖的 keyboardHeight，不能切 NONE（否则输入条无法上抬），保持系统避让。
    */
   private keyboardHeightAvailable: boolean = false;
+  /** 本页自己注册的键盘监听窗口（EntryAbility 那条监听注册失败时兜底） */
+  private keyboardWin: window.Window | null = null;
   /**
    * 视频页当前是否可见：进入本页时把状态栏图标固定白色（播放器上方是黑底），
    * 被网页等二级页完全覆盖时恢复主题默认色，回到本页再切回白色。
@@ -637,8 +651,10 @@ export struct VideoPage {
     AppStorage.setOrCreate<number>('videoPageCount', pageCount + 1);
     // 材质可用性只取决于设备/应用配置：提前算好，build 里据此决定保险实底是否可见
     this.composerMaterialReady = Material.usable();
-    // 键盘高度键由 EntryAbility 注册监听后写入；不存在说明监听注册失败，退回系统避让
-    this.keyboardHeightAvailable = AppStorage.has('keyboardHeight');
+    // 键盘高度由 EntryAbility 注册监听后写入 AppStorage；这里再自备一份监听：
+    // EntryAbility 那条注册可能在某些窗口/设备上失败，届时 AppStorage 里没有 keyboardHeight 键，
+    // 「手动避让」永远不会启用 —— 表现就是输入法弹起后评论输入条不动、被键盘盖住。
+    this.ensureKeyboardListener();
     // 播放器上方（y = statusBarHeight）的状态栏区域是纯黑底：图标固定白色
     this.applyStatusBarContentColor('#FFFFFF');
     // 评论悬浮输入框 / 悬浮刷新钮常驻最终态（无 opacity / translate 入场，也不在任何内容过渡层里），
@@ -648,6 +664,14 @@ export struct VideoPage {
 
   aboutToDisappear(): void {
     this.disposed = true;
+    if (this.keyboardWin !== null) {
+      try {
+        this.keyboardWin.off('keyboardHeightChange');
+      } catch (e) {
+        // 注销失败不影响页面销毁
+      }
+      this.keyboardWin = null;
+    }
     // 页面销毁时清掉「面板开着」的跨页标记：否则返回手势会被一个已经不存在的面板一直吃掉
     AppStorage.setOrCreate<boolean>('videoPanelOpen', false);
     const pageCount: number = AppStorage.get<number>('videoPageCount') ?? 0;
@@ -689,6 +713,36 @@ export struct VideoPage {
    *  - false：`KeyboardAvoidMode.OFFSET`（HarmonyOS 主窗口默认避让方式，其他页面输入框照常避让）。
    * 该设置是窗口级 / UIContext 级，用 try/catch 包裹，接口不可用时退回系统默认避让。
    */
+  /**
+   * 自备键盘高度监听：在宿主窗口上注册 keyboardHeightChange，把高度写进 AppStorage
+   * （与 EntryAbility 用同一个键，@StorageProp 的 Watch 照常触发）。
+   * 重复调用安全；页面销毁时在 aboutToDisappear 里注销。
+   */
+  private async ensureKeyboardListener(): Promise<void> {
+    const hostWindow: window.Window | null = await this.fetchHostWindow();
+    if (hostWindow === null || this.disposed) {
+      // 拿不到窗口也要把「可用」标出来：此时交给系统 OFFSET 避让（不会更糟）
+      this.keyboardHeightAvailable = AppStorage.has('keyboardHeight');
+      return;
+    }
+    if (this.keyboardWin === hostWindow) {
+      this.keyboardHeightAvailable = true;
+      return;
+    }
+    try {
+      hostWindow.on('keyboardHeightChange', (height: number) => {
+        AppStorage.setOrCreate<number>('keyboardHeight', px2vp(height));
+      });
+      this.keyboardWin = hostWindow;
+      this.keyboardHeightAvailable = true;
+      if (!AppStorage.has('keyboardHeight')) {
+        AppStorage.setOrCreate<number>('keyboardHeight', 0);
+      }
+    } catch (e) {
+      this.keyboardHeightAvailable = AppStorage.has('keyboardHeight');
+    }
+  }
+
   setKeyboardAvoidManual(manual: boolean): void {
     if (manual === this.keyboardManualMode) {
       return;
@@ -942,11 +996,44 @@ export struct VideoPage {
       return;
     }
     this.authorWorksPanelOpen = false;
-    AppStorage.setOrCreate<boolean>('videoPanelOpen', false);
+    // 回复面板可能还开着：只有两个浮层都关了才清返回信号
+    if (this.replyPanelComment === null) {
+      AppStorage.setOrCreate<boolean>('videoPanelOpen', false);
+    }
   }
 
-  /** Index 收到系统返回、判定「面板开着」时自增 tick，这里关掉面板（与全屏 tick 同一套写法） */
+  /**
+   * 打开「回复」二级面板。
+   *
+   * 必须同时置 AppStorage['videoPanelOpen']：详情页上的浮层是**页内叠加**，不是路由栈里的页，
+   * 系统返回默认会直接 pop 掉整个详情页（回到主界面）。置位后 Index 的 onBackPressed
+   * 会把返回交给本页（自增 exitVideoPanel），这里再关面板，形成「返回 = 关面板」的正确层级。
+   */
+  private openReplyPanel(target: VideoComment): void {
+    this.dismissComposerFocus();
+    this.replyPanelComment = target;
+    AppStorage.setOrCreate<boolean>('videoPanelOpen', true);
+  }
+
+  /** 关闭「回复」二级面板（点遮罩 / 关闭圆钮 / 系统返回都会走这里） */
+  private closeReplyPanel(): void {
+    if (this.replyPanelComment === null) {
+      return;
+    }
+    this.replyPanelComment = null;
+    // 只有在没有其它浮层时才清位（作者作品面板与本面板共用同一个返回信号）
+    if (!this.authorWorksPanelOpen) {
+      AppStorage.setOrCreate<boolean>('videoPanelOpen', false);
+    }
+  }
+
+  /** Index 收到系统返回、判定「面板开着」时自增 tick，这里关掉最上层的那个面板 */
   onExitVideoPanelTick(): void {
+    // 回复面板叠在作者作品面板之上打开的可能性不为 0，先关更上层的
+    if (this.replyPanelComment !== null) {
+      this.closeReplyPanel();
+      return;
+    }
     if (this.authorWorksPanelOpen) {
       this.closeAuthorWorksPanel();
     }
@@ -1240,11 +1327,17 @@ export struct VideoPage {
     const seq: number = this.actionSeq;
     let favLocal: boolean = false;
     let laterLocal: boolean = false;
+    let localFavOnly: boolean = false;
     try {
       favLocal = await repo.isFavorited(code);
       laterLocal = await repo.isWatchLater(code);
+      localFavOnly = await repo.isLocalFavorited(code);
     } catch (e) {
       // 本地库尚未初始化时不影响页面展示
+    }
+    // 本地收藏来自独立表 local_favorites：与站点收藏 / 本地镜像都无关，未登录也能用
+    if (!this.disposed) {
+      this.localFav = localFavOnly;
     }
     // 期间用户已手动操作过动作区时（序号变化）不再用旧初始态覆盖；历史记录仍照常写（见下）
     if (!this.disposed && seq === this.actionSeq) {
@@ -1758,6 +1851,7 @@ export struct VideoPage {
       return;
     }
     this.setSystemBarsVisible(true);
+    this.applyStatusBarContentColor('#FFFFFF');
   }
 
   /**
@@ -1925,12 +2019,27 @@ export struct VideoPage {
     this.playerHandle.beginOrientationChange();
     // 先清跨页全屏标记：此后按返回键应正常 pop 详情页
     AppStorage.setOrCreate<boolean>('videoFullscreen', false);
+    // 顺序：**先**把窗口方向 / 系统栏恢复好，**再**把布局从全屏收回到竖屏。
+    // 旧实现是反的（先 fs=false 收布局、后转屏），于是窗口还在横屏时页面已经按竖屏重排，
+    // 用户看到「先变一次横屏布局、再回到竖屏」的双跳。
+    await this.restoreWindowBars();
     if (this.fs) {
       animateTo({ duration: 240, curve: Curve.Friction }, () => {
         this.fs = false;
       });
     }
-    await this.restoreWindowBars();
+    // 系统栏兜底：窗口旋转是异步的，旋转完成的瞬间系统栏状态可能被窗口重建清掉。
+    // 旋转稳定后再恢复一次系统栏 + 状态栏图标颜色（这就是「退出全屏后状态栏消失」的修法）。
+    setTimeout(() => {
+      if (this.disposed) {
+        return;
+      }
+      this.restoreWindowBars();
+      // 本页顶部永远是状态栏高度的纯黑条（播放器从 y = statusBarHeight 开始），
+      // 所以图标必须用白色；之前这里按主题给了黑色，结果「状态栏回来了但图标看不见」，
+      // 观感就是状态栏没恢复。
+      this.applyStatusBarContentColor('#FFFFFF');
+    }, 320);
   }
 
   toggleFullscreen(): void {
@@ -2348,8 +2457,24 @@ export struct VideoPage {
   // ---------------------------------------------------------------------------
 
   /** 写操作失败：登录过期时统一清理登录态，再按错误类型提示 */
+  /**
+   * 动作区写操作失败的统一处理。
+   *
+   * 关键点：**不是所有 LoginExpiredError 都该退出登录**。
+   *  - 302（被重定向到 /login）与 404（未登录）才是真的会话失效 → 退出登录；
+   *  - 419（Laravel CSRF token mismatch）、401 多半只是页面上的 csrfToken 与当前会话不同步
+   *    （例如刚登录、或在别的域名上刷新过会话），此时把用户整号踢掉太重了 ——
+   *    这里改成自动重新拉一次详情拿新 token，提示用户再点一次即可。
+   *    这也是「点收藏 / 稍后再看就掉登录」的直接原因。
+   */
   private showActionError(rawError: Error): void {
     if (rawError instanceof LoginExpiredError) {
+      const code: number = (rawError as LoginExpiredError).code;
+      if (code === 419 || code === 401) {
+        Toast.show('登录状态需要同步，正在刷新…请稍后重试');
+        this.reload(false);
+        return;
+      }
       SessionActions.onSessionExpired();
     }
     Toast.show(describeError(rawError));
@@ -2365,6 +2490,35 @@ export struct VideoPage {
   }
 
   /** 收藏：登录态写站点 POST /like，乐观更新 + 失败回滚，成功后再镜像本地收藏 */
+  /**
+   * 本地收藏切换：只写本机**独立表** local_favorites，**不发任何网络请求**（未登录也能用）。
+   * 与站点「收藏」及其本地镜像（favorites 表）完全独立：站点点/取消收藏都不会改动本地收藏，
+   * 反之亦然 —— 这也是它和「收藏」按钮状态可能不一致的原因。
+   */
+  async toggleLocalFavorite(): Promise<void> {
+    if (this.localBusy) {
+      return;
+    }
+    const target: boolean = !this.localFav;
+    this.localBusy = true;
+    // 乐观更新
+    this.localFav = target;
+    try {
+      await LocalRepo.getInstance().setLocalFavorite(buildLocalRecord(this.video), target);
+      notifyLibraryChanged();
+      if (!this.disposed) {
+        Toast.show(target ? '已加入本地收藏' : '已移出本地收藏');
+      }
+    } catch (e) {
+      if (!this.disposed) {
+        this.localFav = !target;
+        Toast.show('本地收藏失败：' + (e as Error).message);
+      }
+    } finally {
+      this.localBusy = false;
+    }
+  }
+
   async toggleFavorite(): Promise<void> {
     if (!this.loggedIn) {
       Toast.show('请先登录');
@@ -2802,7 +2956,7 @@ export struct VideoPage {
     Scroll() {
       Row({ space: 8 }) {
         VideoActionButton({
-          icon: '☆',
+          icon: $r('app.media.ic_star'),
           label: this.fav ? '已收藏' : '收藏',
           active: this.fav,
           onTap: () => {
@@ -2810,7 +2964,7 @@ export struct VideoPage {
           }
         });
         VideoActionButton({
-          icon: '👍',
+          icon: $r('app.media.ic_thumb_up'),
           label: '点赞',
           active: this.video.isFav,
           onTap: () => {
@@ -2818,7 +2972,7 @@ export struct VideoPage {
           }
         });
         VideoActionButton({
-          icon: '👎',
+          icon: $r('app.media.ic_thumb_down'),
           label: '点踩',
           active: this.video.isUnlike,
           onTap: () => {
@@ -2826,7 +2980,7 @@ export struct VideoPage {
           }
         });
         VideoActionButton({
-          icon: '🕘',
+          icon: $r('app.media.ic_clock'),
           label: this.watchLater ? '已稍后' : '稍后再看',
           active: this.watchLater,
           onTap: () => {
@@ -2834,7 +2988,15 @@ export struct VideoPage {
           }
         });
         VideoActionButton({
-          icon: '📤',
+          icon: $r('app.media.ic_bookmark'),
+          label: this.localFav ? '已本地收藏' : '本地收藏',
+          active: this.localFav,
+          onTap: () => {
+            this.toggleLocalFavorite();
+          }
+        });
+        VideoActionButton({
+          icon: $r('app.media.ic_share'),
           label: '分享',
           active: false,
           onTap: () => {
@@ -2846,7 +3008,7 @@ export struct VideoPage {
           }
         });
         VideoActionButton({
-          icon: '🌐',
+          icon: $r('app.media.ic_globe'),
           label: '原站打开',
           active: false,
           onTap: () => {
@@ -2855,7 +3017,7 @@ export struct VideoPage {
         });
         if (this.video.originalComic.length > 0) {
           VideoActionButton({
-            icon: '📖',
+            icon: $r('app.media.ic_book'),
             label: '原作漫画',
             active: false,
             onTap: () => {
@@ -2890,16 +3052,33 @@ export struct VideoPage {
         });
       }
       Row() {
+        // 图标改为工程内的线性 SVG（原来用 ▶ / 🕘 字符，字体不同设备渲染差异大）
         if (this.video.views.length > 0) {
-          Text('▶ ' + this.video.views)
-            .fontSize(Dimens.captionSize)
-            .fontColor(Theme.colors().textSecondary);
+          Row() {
+            Image($r('app.media.ic_play'))
+              .width(12)
+              .height(12)
+              .fillColor(Theme.colors().textHint);
+            Text(this.video.views)
+              .fontSize(Dimens.captionSize)
+              .fontColor(Theme.colors().textSecondary)
+              .margin({ left: 4 });
+          }
+          .alignItems(VerticalAlign.Center);
         }
         if (this.video.uploadTime.length > 0) {
-          Text((this.video.views.length > 0 ? '   ' : '') + '🕘 ' + this.video.uploadTime)
-            .fontSize(Dimens.captionSize)
-            .fontColor(Theme.colors().textSecondary)
-            .margin({ left: this.video.views.length > 0 ? 12 : 0 });
+          Row() {
+            Image($r('app.media.ic_clock'))
+              .width(12)
+              .height(12)
+              .fillColor(Theme.colors().textHint);
+            Text(this.video.uploadTime)
+              .fontSize(Dimens.captionSize)
+              .fontColor(Theme.colors().textSecondary)
+              .margin({ left: 4 });
+          }
+          .alignItems(VerticalAlign.Center)
+          .margin({ left: this.video.views.length > 0 ? 12 : 0 });
         }
       }
       .width('100%')
@@ -2948,6 +3127,12 @@ export struct VideoPage {
     .justifyContent(FlexAlign.Center);
   }
 
+  /** 「评论」Tab 标签：带上评论数（原输入框内的计数移到这里） */
+  commentTabLabel(): string {
+    const count: number = this.commentCount > 0 ? this.commentCount : 0;
+    return count > 0 ? '评论 ' + count : '评论';
+  }
+
   @Builder
   tabsBlock() {
     Tabs({ barPosition: BarPosition.Start, index: this.contentTab }) {
@@ -2963,7 +3148,7 @@ export struct VideoPage {
       TabContent() {
         this.commentTab();
       }
-      .tabBar(this.tabBarItem(1, '评论'))
+      .tabBar(this.tabBarItem(1, this.commentTabLabel()))
       .width('100%')
       .height('100%');
 
@@ -3244,6 +3429,56 @@ export struct VideoPage {
    *  - 面板本身是 GlassCapsule kind 'panel' 沉浸材质，与评论排序弹窗 / 顶栏 / 底栏同源；
    *    网格在面板内独立竖向滚动，不与简介页 Scroll 抢手势。
    */
+  /**
+   * 「回复」二级面板（全屏遮罩 + 居中沉浸材质面板）：
+   * 与作者作品面板同一套开合观感（200ms Friction 淡入 + scale 0.94→1 + 上移 12），
+   * 内容由 ReplyPanel 自己按评论 id 拉取，列表本体保持不被撑高。
+   */
+  @Builder
+  replyPanelOverlay() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(Theme.colors().overlay)
+        .onClick(() => {
+          this.closeReplyPanel();
+        });
+      if (this.replyPanelComment !== null) {
+        Column() {
+          ReplyPanel({
+            comment: this.replyPanelComment as VideoComment,
+            panelHeight: this.replyPanelHeight(),
+            onClose: () => {
+              this.closeReplyPanel();
+            }
+          });
+        }
+        .width('90%')
+        .constraintSize({ maxWidth: 520 })
+        .height(this.replyPanelHeight());
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .zIndex(30)
+    .transition(TransitionEffect.OPACITY
+      .animation({ duration: 200, curve: Curve.Friction })
+      .combine(TransitionEffect.scale({ x: 0.94, y: 0.94 })
+        .animation({ duration: 200, curve: Curve.Friction }))
+      .combine(TransitionEffect.translate({ y: 12 })
+        .animation({ duration: 200, curve: Curve.Friction })));
+  }
+
+  /** 回复面板高度：随窗口走，最小 380、最大 620 */
+  private replyPanelHeight(): number {
+    const base: number = this.viewportHeight > 0 ? this.viewportHeight * 0.7 : 520;
+    if (base < 380) {
+      return 380;
+    }
+    return base > 620 ? 620 : base;
+  }
+
   @Builder
   authorWorksPanelOverlay() {
     Stack({ alignContent: Alignment.Center }) {
@@ -3620,6 +3855,10 @@ export struct VideoPage {
           },
           onSendingChange: (sending: boolean) => {
             this.panelSending = sending;
+          },
+          onOpenReplies: (target: VideoComment) => {
+            // 弹二级面板：面板自己按评论 id 拉回复，列表里不再就地展开
+            this.openReplyPanel(target);
           }
         });
       }
@@ -3869,7 +4108,7 @@ export struct VideoPage {
           .backgroundColor(Color.Transparent)
           .border({ width: Glass.borderWidth(), color: Theme.colors().glassBorder })
           .hitTestBehavior(HitTestMode.None);
-        Text('↻')
+        Text('↑')
           .fontSize(17)
           .fontWeight(FontWeight.Medium)
           .fontColor(Theme.colors().textSecondary);
@@ -3878,8 +4117,8 @@ export struct VideoPage {
       .height(COMMENT_REFRESH_SIZE)
       .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.92 })
       .onClick(() => {
-        // 增量 token 触发 CommentSection 的 @Watch 重新拉首屏
-        this.commentReloadToken = this.commentReloadToken + 1;
+        // 回顶：让 CommentSection 把内嵌列表滚到顶部（原先这里是重新拉取评论的刷新钮）
+        this.commentHandle.scrollToTop();
       });
     }
     .width('100%')
@@ -4032,9 +4271,9 @@ export struct VideoPage {
           replyToName: this.panelReplyName,
           sending: this.panelSending,
           material: true,
-          // 评论数移入输入胶囊内部左侧（12 号次级色小标签，不占列表顶部空间）
-          commentCount: this.commentCount,
-          countLabel: this.commentTitle(),
+          // 评论数已移到「评论」tab 标签上，输入胶囊里不再显示，避免重复
+          commentCount: 0,
+          countLabel: '',
           onFocusChange: (focused: boolean) => {
             this.onComposerFocusChange(focused);
           },
@@ -4047,14 +4286,6 @@ export struct VideoPage {
         });
       } else {
         Row() {
-          // 未登录胶囊同样在左侧显示评论数（样式与登录态输入条内标签一致）
-          Text(this.commentTitle())
-            .fontSize(12)
-            .fontColor(Theme.colors().textSecondary)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .constraintSize({ maxWidth: 80 })
-            .margin({ right: 8 });
           Text('登录后参与评论')
             .fontSize(Dimens.captionSize)
             .fontColor(Theme.colors().textSecondary)
@@ -4264,6 +4495,16 @@ export struct VideoPage {
             .backgroundColor(Theme.colors().playerBg)
             .hitTestBehavior(HitTestMode.None);
         }
+        // 播放器带黑底（竖屏非全屏、全宽）：横屏视频高度只有 ~9:16 的一小条，
+        // 播放器容器之外的这一条区域原本露出页面浅色底 —— 这里整条铺黑，与竖屏视频的黑边一致。
+        if (!this.fs && !this.landscapeLayout()) {
+          Row()
+            .width('100%')
+            .height(this.playerAreaHeight())
+            .position({ x: 0, y: this.statusBarHeight })
+            .backgroundColor(Theme.colors().playerBg)
+            .hitTestBehavior(HitTestMode.None);
+        }
         // 播放器永远只创建一个实例：全屏 / 折叠 / 横屏分栏只改变它的容器几何，避免重建 AVPlayer / XComponent
         this.playerLayer();
         this.contentLayer();
@@ -4283,6 +4524,11 @@ export struct VideoPage {
       // 打开入口是简介卡作者行右侧「作品 ▼」胶囊；网格在面板内独立滚动，不与简介页 Scroll 冲突。
       if (this.authorWorksPanelOpen) {
         this.authorWorksPanelOverlay();
+      }
+
+      // 「回复」二级面板：层级与作者作品面板同级（根 Stack 末尾）
+      if (this.replyPanelComment !== null) {
+        this.replyPanelOverlay();
       }
     }
     .width('100%')
@@ -4307,7 +4553,11 @@ export struct VideoPage {
 @Component
 struct VideoActionButton {
   @Prop label: string = '';
-  @Prop icon: string = '';
+  /**
+   * 图标资源：统一用工程里的单色 SVG（fillColor 跟随选中态着色），
+   * 不再用 emoji —— emoji 在不同系统字体下形状/大小不一致，也和卡片里的线性图标风格不搭。
+   */
+  icon: Resource = $r('app.media.ic_star');
   @Prop active: boolean = false;
   onTap: () => void = () => {
   };
@@ -4316,9 +4566,10 @@ struct VideoActionButton {
 
   build() {
     Column() {
-      Text(this.icon)
-        .fontSize(20)
-        .fontColor(this.active ? Theme.colors().onPrimary : Theme.colors().primary);
+      Image(this.icon)
+        .width(20)
+        .height(20)
+        .fillColor(this.active ? Theme.colors().onPrimary : Theme.colors().primary);
       Text(this.label)
         .fontSize(11)
         .maxLines(1)

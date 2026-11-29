@@ -129,11 +129,13 @@ const ORIENTATION_GUARD_RECHECK_MS: number = 400;
 /** 控制层自动隐藏延迟：5 秒无操作 */
 const CONTROLS_HIDE_MS: number = 5000;
 /** 锁定按钮的独立自动隐藏时长（ms）：比控制层的 5s 更短，避免长时间挂在画面上挡视线 */
-const LOCK_HIDE_MS: number = 3000;
+const LOCK_HIDE_MS: number = 5000;
 /** 单击 / 双击判定：两次抬起间隔小于该值视为双击（毫秒） */
 const DOUBLE_TAP_MS: number = 300;
 /** 长按判定为「临时 2 倍速」的按住时长（毫秒，对齐原版长按手势） */
 const LONG_PRESS_MS: number = 500;
+/** 中间竖滑切换全屏的位移阈值（vp）：比亮度/音量更大，避免误触 */
+const FULLSCREEN_SWIPE_SLOP: number = 40;
 /** 双击左 / 右半屏快退 / 快进时长（毫秒） */
 const DOUBLE_TAP_SEEK_MS: number = 10000;
 /** 续播阈值：历史进度超过该值才恢复并提示「从头播放」（对齐原版 RESUME_THRESHOLD_MS = 5s） */
@@ -190,6 +192,25 @@ const DEFAULT_SYSTEM_VOLUME: number = 0.5;
 const BOTTOM_PROGRESS_HEIGHT: number = 3;
 /** 常显进度条轨道颜色（半透明白；播放器底是黑底，白轨道在任何主题下都清晰） */
 const BOTTOM_PROGRESS_TRACK: string = '#4DFFFFFF';
+/** 控制条进度条轨道高度（vp）：底轨 / 已缓冲 / 已播放三层共用 */
+const SEEK_TRACK_HEIGHT: number = 4;
+/** 控制条进度条轨道圆角（vp） */
+const SEEK_TRACK_RADIUS: number = 2;
+/** 控制条进度条底轨颜色（白 0.16）：黑底上只是一条很淡的定位线 */
+const SEEK_TRACK_COLOR: string = '#29FFFFFF';
+/** 控制条进度条「已缓冲」段颜色（白 0.5）：明显亮于底轨 0.16，又暗于已播放段 */
+const SEEK_BUFFERED_COLOR: string = '#80FFFFFF';
+/** 控制条进度条拖柄直径（vp）：白色小圆点，略粗于 4vp 轨道 */
+const SEEK_THUMB_SIZE: number = 12;
+/**
+ * 「已缓冲」段兜底预读窗口（毫秒）。
+ *
+ * 真实值来自 AVPlayer 的 bufferingUpdate(CACHED_DURATION)。部分片源 / CDN 上这个回调
+ * 长时间不触发（或恒为 0），此时灰段会完全不显示、看起来「功能没生效」。
+ * 因此在真实值为 0 且播放器处于可播状态（prepared / playing / paused）时，
+ * 用「当前播放点 + 15 秒」当作缓冲窗口先画出来；真实值一旦上报就立刻切回真实值。
+ */
+const BUFFERED_FALLBACK_AHEAD_MS: number = 15000;
 /** 选项弹窗（清晰度 / 倍速）开合动画时长：淡入 + 缩放 + 上移 */
 const PICKER_ANIM_MS: number = 200;
 /** 选项弹窗面板圆角（与播放器胶囊按钮同一套材质观感） */
@@ -418,7 +439,7 @@ export struct InlinePlayer {
   /**
    * 锁定按钮当前是否显示。
    *
-   * 它有自己的 3s 计时器（LOCK_HIDE_MS），比控制层的 5s 短：
+   * 它有自己的 5s 计时器（LOCK_HIDE_MS，与控制层同一节奏）：
    *  - 未锁定：只在控制层可见时才有意义（lockButtonVisible 里再与 controlsShown 取与）；
    *  - 已锁定：控制层是隐藏的，这一位就是唯一开关 —— 点画面任意处重新显示 3s，方便随时解锁。
    */
@@ -481,6 +502,8 @@ export struct InlinePlayer {
   private seekDragStartX: number = 0;
   /** 是否已产生拖动（抬手时不再当单击处理） */
   private gestureMoved: boolean = false;
+  /** 本次竖滑是否已触发过全屏切换（一次手势只切一次） */
+  private gestureFullscreenFired: boolean = false;
   /** 本次按下是否已判定为双击（抬手时不再当单击处理） */
   private gestureDoubleTap: boolean = false;
   /** 本次按下是否已触发长按临时倍速（抬手时恢复原倍速且不再当单击处理） */
@@ -541,6 +564,16 @@ export struct InlinePlayer {
   private disposed: boolean = false;
   /** 当前尝试播放的媒体地址（用于失败后的"带头重试"） */
   private sourceUrl: string = '';
+  /** 已缓冲（可无卡顿播放）的时长，ms；来自 bufferingUpdate 的 CACHED_DURATION */
+  @State bufferedMs: number = 0;
+  /**
+   * 控制条进度条交互区的实测宽度（vp）。
+   *
+   * 自绘进度条不用 Slider 的 onChange，触摸点 x 需要除以自身宽度才能换算成百分比，
+   * 因此用 onAreaChange 把实测宽度记下来（只在手势回调里用，不影响绘制，无需 @State）。
+   */
+  private seekBarWidth: number = 0;
+
   /** 是否已经尝试过带 Referer/UA/Cookie 的 MediaSource */
   private headersTried: boolean = false;
   /** 媒体加载超时定时器 id（-1 表示无） */
@@ -1508,6 +1541,15 @@ export struct InlinePlayer {
     });
     // 解码画幅监听（只新增回调，不改原有播放策略）：父页面据此做容器比例自适应，
     // 本组件同时记下画幅用于媒体层居中 letterbox（全屏 / 竖屏视频不拉伸）。
+    // 已缓冲时长：用于进度条上的灰色「已缓存」段（CF 无关，纯本地播放体验）
+    player.on('bufferingUpdate', (infoType: media.BufferingInfoType, value: number) => {
+      if (this.disposed) {
+        return;
+      }
+      if (infoType === media.BufferingInfoType.CACHED_DURATION && Number.isFinite(value)) {
+        this.bufferedMs = Math.max(0, value);
+      }
+    });
     player.on('videoSizeChange', (width: number, height: number) => {
       if (this.disposed || width <= 0 || height <= 0) {
         return;
@@ -1541,6 +1583,9 @@ export struct InlinePlayer {
     // 新加载后旧的「补 seek 抑制窗口」不再适用
     this.resumeHoldUntil = 0;
     this.resumeHoldTargetMs = 0;
+    // 换源后旧源的「已缓冲时长」不再适用：先清 0，等新源的 bufferingUpdate 重新上报，
+    // 否则进度条上的灰段会停在旧位置一动不动（看起来就像「灰条没跟着走」）
+    this.bufferedMs = 0;
     // 上一次源的在途 seek / trailing 目标不能带进新源（否则 seekDone 会把旧位置 seek 回来）
     this.seekInFlight = false;
     this.trailingSeekMs = -1;
@@ -1974,6 +2019,9 @@ export struct InlinePlayer {
     this.positionMs = target;
     this.seekTargetMs = target;
     this.seeking = true;
+    // 跳到新位置后，旧位置的「已缓冲时长」不再成立：先清 0 等播放器重新上报，
+    // 避免灰段先停在旧位置、随后又突然跳一段（拖动 / 双击快进 / 续播都会经过这里）
+    this.bufferedMs = 0;
     this.issueSeek(target);
   }
 
@@ -2419,6 +2467,7 @@ export struct InlinePlayer {
     if (player !== null) {
       this.releaseExternally(player);
     }
+
   }
 
   /**
@@ -2558,7 +2607,7 @@ export struct InlinePlayer {
   }
 
   /**
-   * 显示锁定按钮并重新开始 3s 计时。
+   * 显示锁定按钮并重新开始 5s 计时。
    * 任何一次主动操作（点画面显隐控制层、锁定 / 解锁、按下播放器）都会调用它，
    * 保证「刚操作过就看得见，停手 3s 就收起」。
    */
@@ -2837,7 +2886,7 @@ export struct InlinePlayer {
     if (moved > 12) {
       return;
     }
-    // 轻点：按钮已在 → 立即收起；已收起 → 重新显示并开始 3s 计时
+    // 轻点：按钮已在 → 立即收起；已收起 → 重新显示并开始 5s 计时
     if (this.lockShown) {
       this.clearLockHideTimer();
       this.lockShown = false;
@@ -2916,6 +2965,14 @@ export struct InlinePlayer {
    * 中间播放/暂停与最新原版一致，左右分区是额外增强。
    */
   private handleDoubleTap(x: number): void {
+    // 开关关闭：双击任意位置 = 播放 / 暂停（不分区快进快退）
+    if (!AppSettings.getInstance().getDoubleTapSeekEnabled()) {
+      this.togglePlay();
+      if (this.controlsVisible) {
+        this.scheduleHideControls();
+      }
+      return;
+    }
     const width: number = this.gestureWidth > 0 ? this.gestureWidth : 1;
     const leftEdge: number = width / 3;
     const rightEdge: number = width * 2 / 3;
@@ -2965,9 +3022,16 @@ export struct InlinePlayer {
         this.seekDragStartX = this.touchStartX + (dx > 0 ? SEEK_SLOP : -SEEK_SLOP);
         this.gestureStartPositionMs = this.positionMs;
       } else if (ady >= LEVEL_SLOP && ady >= adx * 1.2) {
-        // 右半屏 = 音量，左半屏 = 亮度（以手势层宽度中线划分）
+        // 竖滑分区：中间 1/3 = 全屏切换（上滑退出 / 下滑进入），左右两侧 = 亮度 / 音量
         const centerX: number = this.gestureWidth / 2;
-        this.gestureMode = this.touchStartX < centerX ? 'brightness' : 'volume';
+        const middleBand: number = this.gestureWidth / 6;
+        const inMiddle: boolean = Math.abs(this.touchStartX - centerX) < middleBand;
+        if (inMiddle && AppSettings.getInstance().getSwipeFullscreenEnabled()) {
+          this.gestureMode = 'fullscreen';
+          this.gestureFullscreenFired = false;
+        } else {
+          this.gestureMode = this.touchStartX < centerX ? 'brightness' : 'volume';
+        }
       } else {
         return;
       }
@@ -2978,6 +3042,8 @@ export struct InlinePlayer {
       this.applyVolumeGesture(dyUp);
     } else if (this.gestureMode === 'brightness') {
       this.applyBrightnessGesture(dyUp);
+    } else if (this.gestureMode === 'fullscreen') {
+      this.applyFullscreenGesture(dyUp);
     }
   }
 
@@ -3028,6 +3094,37 @@ export struct InlinePlayer {
     this.brightnessLevel = next;
     this.applyWindowBrightness(next);
     this.showGestureHint('brightness', '亮度 ' + Math.round(next * 100) + '%', next);
+  }
+
+  /**
+   * 中间竖滑切换全屏：上滑（dyUp > 0）退出全屏，下滑（dyUp < 0）进入全屏。
+   *
+   * 一次手势只触发一次（`gestureFullscreenFired`），否则拖动过程中会连续翻转。
+   * 触发阈值 FULLSCREEN_SWIPE_SLOP，比亮度/音量（LEVEL_SLOP）大，避免误触。
+   */
+  private applyFullscreenGesture(dyUp: number): void {
+    if (this.gestureFullscreenFired) {
+      return;
+    }
+    if (dyUp > FULLSCREEN_SWIPE_SLOP && this.fullscreen) {
+      this.gestureFullscreenFired = true;
+      this.hintKind = 'fullscreen';
+      this.hintTitle = '退出全屏';
+      this.hintProgress = -1;
+      this.hintVisible = true;
+      this.scheduleHideGestureHint();
+      this.onToggleFullscreen();
+      return;
+    }
+    if (dyUp < -FULLSCREEN_SWIPE_SLOP && !this.fullscreen) {
+      this.gestureFullscreenFired = true;
+      this.hintKind = 'fullscreen';
+      this.hintTitle = '进入全屏';
+      this.hintProgress = -1;
+      this.hintVisible = true;
+      this.scheduleHideGestureHint();
+      this.onToggleFullscreen();
+    }
   }
 
   private handleGestureUp(event: TouchEvent): void {
@@ -3326,6 +3423,62 @@ export struct InlinePlayer {
       });
   }
 
+  /** 已播放比例（0~1），灰色缓冲段从这一点开始画 */
+  playedRatio(): number {
+    if (!(this.durationMs > 0)) {
+      return 0;
+    }
+    const ratio: number = this.positionMs / this.durationMs;
+    if (!Number.isFinite(ratio)) {
+      return 0;
+    }
+    return Math.min(1, Math.max(0, ratio));
+  }
+
+  /**
+   * 进度条「已缓冲」段的宽度比例（0~1）：**只画播放点前方那一段**。
+   *
+   * 为什么不是从 0 画到 bufferedEnd（安卓 PlayerSlider 的画法）：那样灰色永远贴在进度条开头，
+   * 播到哪儿都像"开头缓存了一小块"，既看不出缓冲状态、也不跟播放位置走。
+   * 改成「播放点 → 播放点 + 预读窗口」后，灰条随播放位置平滑右移，
+   * 语义也和 AVPlayer 给的 CACHED_DURATION（还能连续播多久）完全一致。
+   *
+   * 真实值缺失（部分片源 bufferingUpdate 不回调）时用固定预读窗口兜底，见
+   * BUFFERED_FALLBACK_AHEAD_MS 的说明；兜底只在播放器确实可播时生效。
+   */
+  bufferedAheadRatio(): number {
+    if (!(this.durationMs > 0)) {
+      return 0;
+    }
+    const head: number = this.playedRatio();
+    let aheadMs: number = this.bufferedMs;
+    if (!(aheadMs > 0) && this.bufferedFallbackActive()) {
+      aheadMs = Math.min(BUFFERED_FALLBACK_AHEAD_MS, Math.max(0, this.durationMs - this.positionMs));
+    }
+    if (!(aheadMs > 0)) {
+      return 0;
+    }
+    const ahead: number = aheadMs / this.durationMs;
+    if (!Number.isFinite(ahead)) {
+      return 0;
+    }
+    return Math.min(1 - head, Math.max(0, ahead));
+  }
+
+  /**
+   * 是否允许用「固定预读窗口」兜底画灰段。
+   *
+   * 只在原生播放且播放器已进入可播状态时兜底：加载中 / 出错 / 网页降级时不画，
+   * 避免在根本播不了的情况下显示一段假的"已缓冲"。
+   */
+  private bufferedFallbackActive(): boolean {
+    if (this.useWeb) {
+      return false;
+    }
+    const state: string = this.playerState;
+    return state === 'prepared' || state === 'playing' || state === 'paused';
+  }
+
   /** 常显底部进度条的已播放比例（0~1；时长未知时为 0，只显示空轨道） */
   bottomProgressRatio(): number {
     if (!(this.durationMs > 0) || !(this.positionMs > 0)) {
@@ -3379,6 +3532,9 @@ export struct InlinePlayer {
     if (this.hintKind === 'volume') {
       return '音量';
     }
+    if (this.hintKind === 'fullscreen') {
+      return '画面';
+    }
     return '亮度';
   }
 
@@ -3390,9 +3546,11 @@ export struct InlinePlayer {
         Row() {
           Text(this.hintLabel())
             .fontSize(11)
-            .fontColor('#CCFFFFFF');
+            .fontColor('#CCFFFFFF')
+            .textAlign(TextAlign.Center);
         }
-        .width('100%');
+        .width('100%')
+        .justifyContent(FlexAlign.Center);
 
         Text(this.hintTitle)
           .fontSize(15)
@@ -3400,6 +3558,7 @@ export struct InlinePlayer {
           .fontColor('#FFFFFF')
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .textAlign(TextAlign.Center)
           .width('100%')
           .margin({ top: 4 });
 
@@ -3666,9 +3825,149 @@ export struct InlinePlayer {
   }
 
   /**
+   * 控制条进度条：**完全自绘**（不再使用 Slider）。
+   *
+   * 为什么不用 Slider：Slider 即使把 trackColor 设成透明，内部仍会绘制自己的轨道与选中段，
+   * 把垫在下层的自绘「已缓冲灰段」整片盖住 —— 这就是之前「灰条不显示 / 只贴在开头」的根因。
+   * 现在三层（底轨 / 已缓冲 / 已播放）与拖柄全部由本 Stack 绘制，顺序自下而上：
+   *   ① 底轨（白 0.16，全宽）
+   *   ② 已缓冲段（白 0.5）：左侧透明占位 = playedRatio%，灰段宽 = bufferedAheadRatio%
+   *   ③ 已播放段（主题色）：宽 = playedRatio%
+   *   ④ 拖柄（白色圆点）：左侧占位 = playedRatio%，再左移半个直径让圆心落在播放点
+   * 触摸交互由 onTouch 负责（见 handleSeekBarTouch），语义与原 Slider.onChange 一致。
+   */
+  @Builder
+  seekBar() {
+    Stack({ alignContent: Alignment.Center }) {
+      // ①②③ 轨道三层：同一个 4vp 高的 Stack 内按百分比宽度叠画
+      Stack({ alignContent: Alignment.Start }) {
+        // ① 底轨
+        Row()
+          .width('100%')
+          .height(SEEK_TRACK_HEIGHT)
+          .borderRadius(SEEK_TRACK_RADIUS)
+          .backgroundColor(SEEK_TRACK_COLOR);
+        // ② 已缓冲段：透明占位把灰段推到当前播放点，宽度是「还能连续播多久」对应的比例
+        Row() {
+          Row()
+            .width((this.playedRatio() * 100) + '%')
+            .height(SEEK_TRACK_HEIGHT);
+          Row()
+            .width((this.bufferedAheadRatio() * 100) + '%')
+            .height(SEEK_TRACK_HEIGHT)
+            .borderRadius(SEEK_TRACK_RADIUS)
+            .backgroundColor(SEEK_BUFFERED_COLOR);
+        }
+        .width('100%')
+        .height(SEEK_TRACK_HEIGHT);
+        // ③ 已播放段（主题色）：盖在灰段左端之上，两段边界一眼可辨
+        Row()
+          .width((this.playedRatio() * 100) + '%')
+          .height(SEEK_TRACK_HEIGHT)
+          .borderRadius(SEEK_TRACK_RADIUS)
+          .backgroundColor(Theme.colors().primary);
+      }
+      .width('100%')
+      .height(SEEK_TRACK_HEIGHT);
+
+      // ④ 拖柄：左侧占位 + 白色圆点，再左移半个直径居中到播放点
+      Row() {
+        Row()
+          .width((this.playedRatio() * 100) + '%')
+          .height(SEEK_THUMB_SIZE);
+        Row()
+          .width(SEEK_THUMB_SIZE)
+          .height(SEEK_THUMB_SIZE)
+          .borderRadius(SEEK_THUMB_SIZE / 2)
+          .backgroundColor('#FFFFFF')
+          .translate({ x: -SEEK_THUMB_SIZE / 2 });
+      }
+      .width('100%')
+      .height(SEEK_THUMB_SIZE);
+    }
+    .width('100%')
+    .height('100%')
+    .onAreaChange((_old: Area, area: Area) => {
+      // 触摸点 x 换算百分比要用自身宽度；Area.width 类型是 Length，兼容字符串形态兜底
+      let width: number = Number(area.width);
+      if (isNaN(width)) {
+        width = parseFloat(area.width.toString());
+      }
+      if (width > 0) {
+        this.seekBarWidth = width;
+      }
+    })
+    .onTouch((event: TouchEvent) => {
+      this.handleSeekBarTouch(event);
+    });
+  }
+
+  /**
+   * 自绘进度条的触摸交互（替代 Slider.onChange，语义逐条对齐原实现）：
+   *  - Down（Begin）：只置 seeking / pointerDown 并记录位置，**不下发 seek**；
+   *  - Move（Moving）：只更新 positionMs / pendingSeekMs，**绝不下发 seek**
+   *    （AVPlayer 的 seek 是异步队列，每次 Move 都提交会把队列打满，落点变成中间值）；
+   *  - Up（End / 点轨道直接定位）：用最终位置精确 seekTo；
+   *  - Cancel：放弃本次拖动，解锁 seeking 让 timeUpdate 把位置拉回播放器真实值。
+   */
+  private handleSeekBarTouch(event: TouchEvent): void {
+    if (this.durationMs <= 0) {
+      return;
+    }
+    let touch: TouchObject | undefined = undefined;
+    if (event.touches.length > 0) {
+      // 按下 / 移动：touches[0] 就是当前手指
+      touch = event.touches[0];
+    } else if (event.changedTouches.length > 0) {
+      // 抬起：touches 已清空，松手点只在 changedTouches 里
+      touch = event.changedTouches[0];
+    }
+    if (touch === undefined) {
+      return;
+    }
+    const value: number = this.seekBarValueFromX(touch.x);
+    if (event.type === TouchType.Down) {
+      this.seeking = true;
+      this.pointerDown = true;
+      this.positionMs = value;
+      this.pendingSeekMs = value;
+      this.showControls();
+    } else if (event.type === TouchType.Move) {
+      this.positionMs = value;
+      this.pendingSeekMs = value;
+    } else if (event.type === TouchType.Up) {
+      // End / Click（点轨道直接定位）才是真正的提交点：用最后一个 value 精确 seek
+      this.positionMs = Math.round(value);
+      this.pointerDown = false;
+      this.seekTo(Math.round(value));
+      this.showControls();
+    } else {
+      // Cancel：被系统手势 / 父组件抢走，不提交 seek；解锁后 progress 由 timeUpdate 校正
+      this.pointerDown = false;
+      this.seeking = false;
+      this.showControls();
+    }
+  }
+
+  /** 把进度条内的触摸 x（vp，相对进度条左边缘）换算成 0~总时长的毫秒数 */
+  private seekBarValueFromX(x: number): number {
+    const width: number = this.seekBarWidth;
+    if (!(width > 0)) {
+      // 宽度还没测到（首帧布局回调之前）：不换算，保持当前位置，避免一按就跳到 0
+      return this.positionMs;
+    }
+    let ratio: number = x / width;
+    if (!Number.isFinite(ratio)) {
+      ratio = 0;
+    }
+    ratio = Math.min(1, Math.max(0, ratio));
+    return Math.round(ratio * sliderMaxMs(this.durationMs));
+  }
+
+  /**
    * 底部渐变条（控制层第三段，固定高度、水平铺满、贴播放器底边）：
-   * 时间 / Slider（primary）/ 总时长 + 倍速 / 清晰度 / 全屏胶囊（深色玻璃）。
-   * 上边是 Slider 行，下边是功能胶囊行，整条渐变从底边向上淡出，不会漂浮到画面中间。
+   * 时间 / 自绘进度条（底轨 + 已缓冲 + 已播放 + 拖柄）/ 总时长 + 倍速 / 清晰度 / 全屏胶囊（深色玻璃）。
+   * 上边是进度行，下边是功能胶囊行，整条渐变从底边向上淡出，不会漂浮到画面中间。
    */
   @Builder
   bottomBar() {
@@ -3678,39 +3977,16 @@ export struct InlinePlayer {
           Text(formatMs(this.positionMs))
             .fontSize(12)
             .fontColor('#FFFFFF');
-          Slider({
-            value: this.positionMs,
-            min: 0,
-            max: sliderMaxMs(this.durationMs),
-            step: 1,
-            style: SliderStyle.OutSet
-          })
-            .layoutWeight(1)
-            .margin({ left: 10, right: 10 })
-            .selectedColor(Theme.colors().primary)
-            .trackColor('#4DFFFFFF')
-            .blockColor('#FFFFFF')
-            .trackThickness(3)
-            .onChange((value: number, mode: SliderChangeMode) => {
-              // 拖动中只更新 UI 与 pendingSeekMs，**绝不下发 seek**：AVPlayer 的 seek 是异步队列，
-              // 每次 Moving 都提交会把队列打满，最终落点变成某个中间值而不是松手位置。
-              if (mode === SliderChangeMode.Begin) {
-                this.seeking = true;
-                this.pointerDown = true;
-                this.positionMs = value;
-                this.pendingSeekMs = value;
-                this.showControls();
-              } else if (mode === SliderChangeMode.Moving) {
-                this.positionMs = value;
-                this.pendingSeekMs = value;
-              } else {
-                // End / Click（点轨道直接定位）才是真正的提交点：用最后一个 value 精确 seek
-                this.positionMs = Math.round(value);
-                this.pointerDown = false;
-                this.seekTo(Math.round(value));
-                this.showControls();
-              }
-            });
+          // 进度条：三层自绘 + 自管触摸（不再依赖 Slider 的轨道渲染）
+          // 左右各留 6vp = 拖柄半径，播放点在两端时圆点仍完整可见（触摸换算用实际轨道宽度）
+          Column() {
+            this.seekBar();
+          }
+          .layoutWeight(1)
+          .height(40)
+          .padding({ left: SEEK_THUMB_SIZE / 2, right: SEEK_THUMB_SIZE / 2 })
+          .margin({ left: 10, right: 10 });
+
           Text(formatMs(this.durationMs))
             .fontSize(12)
             .fontColor('#FFFFFF');
@@ -4370,9 +4646,11 @@ export struct InlinePlayer {
   lockButtonLayer() {
     Row() {
       Row() {
-        Text(this.locked ? '🔒' : '🔓')
-          .fontSize(15)
-          .fontColor('#FFFFFF');
+        // 锁定 / 解锁图标用工程内的矢量 SVG（原先用 🔒/🔓 字符，各设备字体渲染不一致）
+        Image(this.locked ? $r('app.media.ic_lock') : $r('app.media.ic_lock_open'))
+          .width(18)
+          .height(18)
+          .fillColor('#FFFFFF');
       }
       .width(36)
       .height(36)

@@ -23,6 +23,7 @@ import {
   PostCommentResult,
   MyListPage,
   PlaylistsPage,
+  PreviewMonth,
   UserAccount
 } from '../../core/model/Models';
 import {
@@ -32,6 +33,7 @@ import {
   parseMyListPage,
   parsePlaylistsPage,
   parseUserAccount,
+  parsePreviewPage,
   extractCsrfFromLoginPage
 } from '../../core/parser/HanimeParser';
 import {
@@ -81,6 +83,8 @@ const HTTP_OK_MAX: number = 299;
 const HTTP_200: number = 200;
 const HTTP_403: number = 403;
 const HTTP_404: number = 404;
+/** 写操作成功时站点返回的「跳回原页」状态码 */
+const HTTP_302: number = 302;
 
 /** verifyLoginLoose 命中的校验方式（仅诊断/提示用，不参与业务判断） */
 const LOGIN_METHOD_LOGIN_404: string = 'login404';
@@ -172,6 +176,22 @@ export class HanimeApi {
       const result: HttpResult = await this.client.get(this.baseUrl, this.htmlHeaders());
       const html: string = this.htmlBody(result);
       return parseHomePage(html, this.baseUrl);
+    } catch (rawError) {
+      const error: Error = rawError as Error;
+      throw this.parseErrorOf(error);
+    }
+  }
+
+  /**
+   * GET `/previews/{dateCode}`：按月新番预告（对齐上游 HanimeBaseService.getHanimePreview）。
+   * dateCode 形如 `202611`；站点未开通该月份时返回空列表（由页面显示空态）。
+   */
+  async getPreview(dateCode: string): Promise<PreviewMonth> {
+    try {
+      const url: string = this.baseUrl + 'previews/' + dateCode;
+      const result: HttpResult = await this.client.get(url, this.htmlHeaders());
+      const html: string = this.htmlBody(result);
+      return parsePreviewPage(html, this.baseUrl, dateCode);
     } catch (rawError) {
       const error: Error = rawError as Error;
       throw this.parseErrorOf(error);
@@ -912,8 +932,30 @@ export class HanimeApi {
   }
 
   /** 表单类写操作：HTTP 成功即可，但要拦截"登录页伪装成功"的情况 */
+  /**
+   * 写操作（收藏 / 稍后再看 / 订阅 / 举报…）的成功判定。
+   *
+   * 与 GET 的区别：Laravel 的写接口成功后返回的是 **302 跳回原页面**，
+   * 而 `guardHtml` 走的是 `assertOrThrow(result, false)` —— 302 不放行，
+   * 于是「收藏成功」被当成「登录失效」，接着 `SessionActions.onSessionExpired()`
+   * 把cookie 和登录态一起清掉：这就是「点收藏 / 稍后再看就掉登录」的根因。
+   *
+   * 现在的判定：
+   *  - 302 → 看 Location / body：指向 /login 或像登录页才算会话失效，否则视为成功；
+   *  - 其它状态码走 assertOrThrow（403/500/404 等语义不变）；
+   *  - 200 但仍返回登录页 HTML（部分接口前端跳转）→ 会话失效。
+   */
   private assertPostOk(result: HttpResult): void {
-    guardHtml(result);
+    if (result.code === HTTP_302) {
+      const location: string = result.headers['location'] !== undefined ? result.headers['location'] : '';
+      if (location.toLowerCase().indexOf('/login') >= 0 || this.looksLikeLoginPage(result.body)) {
+        const expired: LoginExpiredError = new LoginExpiredError('登录状态已失效，请重新登录');
+        expired.code = HTTP_302;
+        throw expired;
+      }
+      return;
+    }
+    assertOrThrow(result, true);
     this.assertNotLoginHtml(result.body);
   }
 

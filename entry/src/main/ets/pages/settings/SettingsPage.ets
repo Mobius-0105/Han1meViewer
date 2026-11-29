@@ -41,6 +41,16 @@ import { AppTopBar } from '../../components/common/Widgets';
 import { GroupCard, GroupTitle, NavRow, RowDivider, SegmentRow, SwitchRow } from '../library/LibraryComponents';
 import { CacheManager } from '../../viewmodel/settings/CacheManager';
 import {
+  DOH_PRESET_CUSTOM,
+  DOH_PRESETS,
+  applyDnsRules,
+  customHostsSummary,
+  dohSummary,
+  resolveHost,
+  siteHosts,
+  validateCustomHosts
+} from '../../logic/net/NetworkDns';
+import {
   NetworkConfigurator,
   QUALITY_LABELS,
   SPEED_LABELS,
@@ -106,6 +116,21 @@ export struct SettingsPage {
   @StorageProp('statusBarHeight') statusBarHeight: number = 0;
 
   @State uaDraft: string = '';
+  /** 双击左右两侧快进/快退（关闭后双击任意位置 = 播放/暂停） */
+  @StorageLink('doubleTapSeekEnabled') doubleTapSeekEnabled: boolean = true;
+  /** 首页隐藏轮播卡片 */
+  @StorageLink('homeBannerHidden') homeBannerHidden: boolean = false;
+  /** 中间竖滑切换全屏（上滑退出、下滑进入） */
+  @StorageLink('swipeFullscreenEnabled') swipeFullscreenEnabled: boolean = true;
+  // 内置 DNS 映射（对齐原版网络设置页的「内置DNS映射」分组）
+  @State useBuiltInHosts: boolean = false;
+  @State customHostsDraft: string = '';
+  @State customHostsSaved: string = '';
+  @State useDoH: boolean = false;
+  @State dohPresetIndex: number = 0;
+  @State dohCustomUrlDraft: string = '';
+  /** 解析测试结果文案（空 = 还没测） */
+  @State dnsTestText: string = '';
   @State watchHistoryEnabled: boolean = true;
   @State cacheSizeText: string = '…';
   @State historyCount: number = 0;
@@ -125,6 +150,12 @@ export struct SettingsPage {
   aboutToAppear(): void {
     const settings: AppSettings = AppSettings.getInstance();
     this.uaDraft = settings.getUserAgent();
+    this.useBuiltInHosts = settings.getUseBuiltInHosts();
+    this.customHostsSaved = settings.getCustomHosts();
+    this.customHostsDraft = this.customHostsSaved;
+    this.useDoH = settings.getUseDoH();
+    this.dohPresetIndex = this.presetIndexOf(settings.getDohPreset());
+    this.dohCustomUrlDraft = settings.getDohCustomUrl();
     this.watchHistoryEnabled = settings.getWatchHistoryEnabled();
     this.refreshCacheSize();
     this.loadHistoryCount();
@@ -262,6 +293,11 @@ export struct SettingsPage {
     Toast.show('User-Agent 已保存，请重新加载页面');
   }
 
+  /**
+   * 恢复默认 UA = 切回「跟随系统浏览器」模式：
+   * 这里不再写死 Android Chrome 字符串，而是取 ArkWeb 的默认 UA，
+   * 让网络层与系统浏览器的 UA 保持一致（CF 对 UA/引擎不匹配的客户端会直接 blocked）。
+   */
   private resetUserAgent(): void {
     AppSettings.getInstance().setUserAgent(DEFAULT_USER_AGENT);
     this.uaDraft = AppSettings.getInstance().getUserAgent();
@@ -273,6 +309,99 @@ export struct SettingsPage {
     AppSettings.getInstance().setBackupCdn(value);
     NetworkConfigurator.apply();
     Toast.show(value ? '已开启备用媒体 CDN，请重新加载视频' : '已关闭备用媒体 CDN');
+  }
+
+  // ---------------------------------------------------------------------------
+  // 内置 DNS 映射（应用内置 Hosts + DoH，对齐原版 NetworkSettingsScreen）
+  // ---------------------------------------------------------------------------
+
+  /** DoH 预设 key → SegmentRow 下标（找不到时回退第一个） */
+  private presetIndexOf(key: string): number {
+    for (let i: number = 0; i < DOH_PRESETS.length; i++) {
+      if (DOH_PRESETS[i].key === key) {
+        return i;
+      }
+    }
+    return key === DOH_PRESET_CUSTOM ? DOH_PRESETS.length : 0;
+  }
+
+  /** 预设下标 → key（最后一个下标是「自定义」） */
+  private presetKeyOf(index: number): string {
+    if (index >= DOH_PRESETS.length) {
+      return DOH_PRESET_CUSTOM;
+    }
+    return DOH_PRESETS[index].key;
+  }
+
+  private presetLabels(): string[] {
+    const labels: string[] = [];
+    for (let i: number = 0; i < DOH_PRESETS.length; i++) {
+      labels.push(DOH_PRESETS[i].title);
+    }
+    labels.push('自定义');
+    return labels;
+  }
+
+  private async onUseBuiltInHostsToggle(value: boolean): Promise<void> {
+    const settings: AppSettings = AppSettings.getInstance();
+    settings.setUseBuiltInHosts(value);
+    this.useBuiltInHosts = value;
+    // 互斥：开了 Hosts 会顺手关掉 DoH，界面同步
+    this.useDoH = settings.getUseDoH();
+    await applyDnsRules();
+    Toast.show(value ? '已启用内置 Hosts' : '已关闭内置 Hosts');
+  }
+
+  private async saveCustomHosts(): Promise<void> {
+    const errors: string[] = validateCustomHosts(this.customHostsDraft);
+    if (errors.length > 0) {
+      Toast.show(errors[0]);
+      return;
+    }
+    const settings: AppSettings = AppSettings.getInstance();
+    const value: string = this.customHostsDraft.trim();
+    settings.setCustomHosts(value);
+    this.customHostsSaved = value;
+    if (settings.getUseBuiltInHosts()) {
+      await applyDnsRules();
+    }
+    Toast.show(value.length > 0 ? '自定义 Hosts 已保存' : '已清空自定义 Hosts（使用内置 IP）');
+  }
+
+  private async onUseDoHToggle(value: boolean): Promise<void> {
+    const settings: AppSettings = AppSettings.getInstance();
+    settings.setUseDoH(value);
+    this.useDoH = value;
+    // 互斥：开 DoH 会关掉内置 Hosts，需要把已注册的 hosts 规则撤掉
+    this.useBuiltInHosts = settings.getUseBuiltInHosts();
+    await applyDnsRules();
+    Toast.show(value ? '已启用 DoH' : '已关闭 DoH');
+  }
+
+  private onDohPresetSelect(index: number): void {
+    this.dohPresetIndex = index;
+    AppSettings.getInstance().setDohPreset(this.presetKeyOf(index));
+  }
+
+  private saveDohCustomUrl(): void {
+    AppSettings.getInstance().setDohCustomUrl(this.dohCustomUrlDraft.trim());
+    Toast.show('自定义 DoH URL 已保存');
+  }
+
+  /** 解析测试：走系统解析（会命中已注册的内置 Hosts 规则），用来验证是否真的生效 */
+  private async testResolve(): Promise<void> {
+    const hosts: string[] = siteHosts();
+    if (hosts.length === 0) {
+      this.dnsTestText = '没有可用站点域名';
+      return;
+    }
+    this.dnsTestText = '解析中…';
+    const host: string = hosts[0];
+    const ips: string[] = await resolveHost(host);
+    if (this.disposed) {
+      return;
+    }
+    this.dnsTestText = ips.length > 0 ? (host + ' → ' + ips.join(', ')) : (host + ' 解析失败');
   }
 
   // ---------------------------------------------------------------------------
@@ -703,6 +832,20 @@ export struct SettingsPage {
 
       RowDivider();
 
+      // 首页轮播：隐藏后分类行直接接在顶栏下方，不留占位
+      SwitchRow({
+        icon: $r('app.media.ic_home'),
+        title: '隐藏首页轮播',
+        subtitle: '隐藏首页顶部的 16:9 轮播卡片，分类行直接上移',
+        isOn: this.homeBannerHidden,
+        onToggle: (value: boolean) => {
+          AppSettings.getInstance().setHomeBannerHidden(value);
+          Toast.show(value ? '已隐藏首页轮播' : '已显示首页轮播');
+        }
+      });
+
+      RowDivider();
+
       // HarmonyOS 7.0（API 26）系统沉浸材质底栏开关：
       // 系统材质在某些系统版本/主题下可能显示异常（例如底栏透明），关闭后回退手写毛玻璃。
       SwitchRow({
@@ -715,23 +858,162 @@ export struct SettingsPage {
         }
       });
 
-      RowDivider();
-
-      NavRow({
-        icon: $r('app.media.ic_play'),
-        title: '首页轮播',
-        subtitle: '首页顶部自动轮播推荐内容，暂不提供开关',
-        valueText: '自动',
-        showArrow: false,
-        onTap: () => {
-        }
-      });
     }
   }
 
   // ---------------------------------------------------------------------------
   // 网络分组：站点域名 + 备用 CDN + 自定义 UA
   // ---------------------------------------------------------------------------
+
+  /**
+   * 内置 DNS 映射分组，对齐安卓原版「内置DNS映射」，布局按本页卡片规范重排：
+   *  - 一张卡两段：内置 Hosts / DoH，段与段之间一条发丝线，不再重复两次 cardHeader；
+   *  - 输入框与保存按钮同一行（输入框 layoutWeight 撑开、按钮定宽），不再上下堆成两层；
+   *  - 辅助说明统一走 caption + textHint，排在输入框下方，右侧放操作按钮。
+   * 两个开关互斥：打开一个会自动关掉另一个（原版 doh_conflict_message 的行为）。
+   */
+  @Builder
+  dnsGroup() {
+    GroupCard() {
+      SwitchRow({
+        icon: $r('app.media.ic_login'),
+        title: '使用内置 Hosts',
+        subtitle: '自定义 IP 优先；留空则用内置 Cloudflare IP 列表',
+        isOn: this.useBuiltInHosts,
+        onToggle: (value: boolean) => {
+          this.onUseBuiltInHostsToggle(value);
+        }
+      });
+
+      Column() {
+        Row({ space: 8 }) {
+          TextInput({ text: $$this.customHostsDraft, placeholder: '自定义 IP，逗号分隔：1.2.3.4,5.6.7.8' })
+            .fontSize(Dimens.bodySize)
+            .fontColor(Theme.colors().textPrimary)
+            .placeholderColor(Theme.colors().textHint)
+            .height(40)
+            .layoutWeight(1)
+            .backgroundColor(Theme.colors().chipTint)
+            .borderRadius(SETTINGS_INPUT_RADIUS)
+            .border({ width: Glass.borderWidth(), color: Theme.colors().glassBorder })
+            .onChange((value: string) => {
+              this.customHostsDraft = value;
+            });
+          Button('保存')
+            .fontSize(Dimens.captionSize)
+            .height(40)
+            .width(64)
+            .backgroundColor(Theme.colors().primary)
+            .fontColor(Theme.colors().onPrimary)
+            .borderRadius(SETTINGS_INPUT_RADIUS)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.97 })
+            .onClick(() => {
+              this.saveCustomHosts();
+            });
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center);
+
+        Text('当前：' + customHostsSummary())
+          .fontSize(Dimens.captionSize)
+          .fontColor(Theme.colors().textHint)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+          .margin({ top: 6 });
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 4, bottom: 12 })
+      .alignItems(HorizontalAlign.Start);
+
+      RowDivider();
+
+      SwitchRow({
+        icon: $r('app.media.ic_settings'),
+        title: '使用 DoH',
+        subtitle: '当前：' + dohSummary(),
+        isOn: this.useDoH,
+        onToggle: (value: boolean) => {
+          this.onUseDoHToggle(value);
+        }
+      });
+
+      Column({ space: 8 }) {
+        SegmentRow({
+          options: this.presetLabels(),
+          selectedIndex: this.dohPresetIndex,
+          onSelect: (index: number) => {
+            this.onDohPresetSelect(index);
+          }
+        });
+
+        if (this.dohPresetIndex >= DOH_PRESETS.length) {
+          Row({ space: 8 }) {
+            TextInput({ text: $$this.dohCustomUrlDraft, placeholder: 'https://example.com/dns-query' })
+              .fontSize(Dimens.bodySize)
+              .fontColor(Theme.colors().textPrimary)
+              .placeholderColor(Theme.colors().textHint)
+              .height(40)
+              .layoutWeight(1)
+              .backgroundColor(Theme.colors().chipTint)
+              .borderRadius(SETTINGS_INPUT_RADIUS)
+              .border({ width: Glass.borderWidth(), color: Theme.colors().glassBorder })
+              .onChange((value: string) => {
+                this.dohCustomUrlDraft = value;
+              });
+            Button('保存')
+              .fontSize(Dimens.captionSize)
+              .height(40)
+              .width(64)
+              .backgroundColor(Theme.colors().primary)
+              .fontColor(Theme.colors().onPrimary)
+              .borderRadius(SETTINGS_INPUT_RADIUS)
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.97 })
+              .onClick(() => {
+                this.saveDohCustomUrl();
+              });
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center);
+        }
+
+        Row({ space: 8 }) {
+          Text(this.dnsTestText.length > 0 ? this.dnsTestText : '解析结果会显示在这里')
+            .fontSize(Dimens.captionSize)
+            .fontColor(Theme.colors().textHint)
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1);
+          Button('测试解析')
+            .fontSize(Dimens.captionSize)
+            .height(34)
+            .padding({ left: 14, right: 14 })
+            .backgroundColor(Theme.colors().chipTint)
+            .fontColor(Theme.colors().textPrimary)
+            .borderRadius(999)
+            .border({ width: Glass.borderWidth(), color: Theme.colors().glassBorder })
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.97 })
+            .onClick(() => {
+              this.testResolve();
+            });
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center);
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 4, bottom: 12 })
+      .alignItems(HorizontalAlign.Start);
+
+      // 卡片说明（原第一行的标题副文案，按要求移到底部）：解释这一组是干什么的、两者互斥
+      Text('内置 Hosts 把站点域名直接解析到指定 IP，绕过被污染的 DNS；DoH 则用加密 DNS 解析。' +
+        '两者互斥，开启其中一个会自动关闭另一个。')
+        .fontSize(Dimens.captionSize)
+        .lineHeight(17)
+        .fontColor(Theme.colors().textHint)
+        .width('100%')
+        .padding({ left: 12, right: 12, bottom: 12 });
+    }
+  }
 
   @Builder
   networkGroup() {
@@ -874,6 +1156,34 @@ export struct SettingsPage {
         isOn: this.playerBottomProgress,
         onToggle: (value: boolean) => {
           this.onBottomProgressToggle(value);
+        }
+      });
+
+      RowDivider();
+
+      // 双击快进快退：关闭后双击任意位置 = 播放 / 暂停
+      SwitchRow({
+        icon: $r('app.media.ic_play'),
+        title: '双击两侧快进 / 快退',
+        subtitle: '开启：双击左 / 右侧 ±10 秒；关闭：双击任意位置播放 / 暂停',
+        isOn: this.doubleTapSeekEnabled,
+        onToggle: (value: boolean) => {
+          AppSettings.getInstance().setDoubleTapSeekEnabled(value);
+          Toast.show(value ? '已开启双击快进 / 快退' : '已关闭双击快进 / 快退');
+        }
+      });
+
+      RowDivider();
+
+      // 竖滑全屏：中间 1/3 区域上滑退出、下滑进入
+      SwitchRow({
+        icon: $r('app.media.ic_fullscreen'),
+        title: '竖滑切换全屏',
+        subtitle: '在画面中间上滑退出全屏、下滑进入全屏（左右两侧仍是亮度 / 音量）',
+        isOn: this.swipeFullscreenEnabled,
+        onToggle: (value: boolean) => {
+          AppSettings.getInstance().setSwipeFullscreenEnabled(value);
+          Toast.show(value ? '已开启竖滑切换全屏' : '已关闭竖滑切换全屏');
         }
       });
     }
@@ -1029,6 +1339,9 @@ export struct SettingsPage {
 
           GroupTitle({ text: '网络' });
           this.networkGroup();
+
+          GroupTitle({ text: '内置DNS映射' });
+          this.dnsGroup();
 
           GroupTitle({ text: '播放' });
           this.playerGroup();
