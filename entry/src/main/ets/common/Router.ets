@@ -19,6 +19,16 @@ export class RouteParam {
 export const ROUTE_VIDEO: string = 'video';
 export const ROUTE_PLAYER: string = 'player';
 export const ROUTE_SETTINGS: string = 'settings';
+/** 设置二级页：外观（深色模式 / 主题色 / 屏幕方向 / 沉浸材质） */
+export const ROUTE_SETTINGS_APPEARANCE: string = 'settingsAppearance';
+/** 设置二级页：播放（默认清晰度 / 默认倍速 / 播放手势 / 常显进度条） */
+export const ROUTE_SETTINGS_PLAYBACK: string = 'settingsPlayback';
+/** 设置二级页：网络（站点域名 / User-Agent / 备用 CDN / DNS / DoH） */
+export const ROUTE_SETTINGS_NETWORK: string = 'settingsNetwork';
+/** 设置二级页：隐私与存储（观看历史开关 / 清空历史 / 清空缓存） */
+export const ROUTE_SETTINGS_STORAGE: string = 'settingsStorage';
+/** 设置二级页：关于（版本 / 检查更新 / 开源许可 / GitHub） */
+export const ROUTE_SETTINGS_ABOUT: string = 'settingsAbout';
 export const ROUTE_LOGIN: string = 'login';
 export const ROUTE_WEB: string = 'web';
 export const ROUTE_FAVORITES: string = 'favorites';
@@ -93,6 +103,31 @@ export class Router {
 
   static openSettings(): void {
     Router.push(ROUTE_SETTINGS, new RouteParam());
+  }
+
+  /** 设置二级页：外观 */
+  static openSettingsAppearance(): void {
+    Router.push(ROUTE_SETTINGS_APPEARANCE, new RouteParam());
+  }
+
+  /** 设置二级页：播放 */
+  static openSettingsPlayback(): void {
+    Router.push(ROUTE_SETTINGS_PLAYBACK, new RouteParam());
+  }
+
+  /** 设置二级页：网络 */
+  static openSettingsNetwork(): void {
+    Router.push(ROUTE_SETTINGS_NETWORK, new RouteParam());
+  }
+
+  /** 设置二级页：隐私与存储 */
+  static openSettingsStorage(): void {
+    Router.push(ROUTE_SETTINGS_STORAGE, new RouteParam());
+  }
+
+  /** 设置二级页：关于 */
+  static openSettingsAbout(): void {
+    Router.push(ROUTE_SETTINGS_ABOUT, new RouteParam());
   }
 
   static openLogin(): void {

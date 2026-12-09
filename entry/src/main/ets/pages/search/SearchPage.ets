@@ -4,7 +4,9 @@
  * 骨架（Stack 覆盖式）：内容铺满整页并从悬浮顶栏下方滚过，顶栏最后绘制：
  *  - 悬浮搜索顶栏：玻璃材质返回圆钮 + 玻璃材质胶囊搜索框
  *    （44 高 / 圆角 999：左侧放大镜 + 输入 + 右侧内嵌「搜索」小胶囊）+ 玻璃材质圆形筛选按钮；
- *  - 内容统一放进一个 Grid：首行透明 spacer（高 = 顶栏高度 - rowsGap）→ 搜索历史 TagChip 行
+ *  - 内容统一放进一个 Grid：首行透明 spacer → 搜索历史 TagChip 行
+ *    （仅空白初始态显示：输入框有内容、请求中、或已发起搜索/已有结果时整块隐藏；
+ *    隐藏时 spacer 不再扣掉 rowsGap，由 rowsGap 补出与顶栏底部 12vp 的呼吸间距）
  *    → 筛选摘要胶囊行 → 结果网格（VideoCard，gap 12；横屏固定 4 列、
  *    竖屏按窗口宽度断点 2~4 列）；滚动时历史/结果都会从顶栏下方穿过。
  * 顶栏底板用 MaterialSurface 的渐变模糊玻璃（覆盖状态栏），根容器透明。
@@ -51,6 +53,8 @@ const GRID_4_COLUMN_MIN_WIDTH: number = 1000;
 const GRID_3_COLUMN_MIN_WIDTH: number = 720;
 /** 顶部搜索栏高度：搜索胶囊 / 返回 / 筛选同高 44，上下各留 6vp（MaterialSurface 底板按这个高度铺） */
 const SEARCH_HEADER_HEIGHT: number = 56;
+/** 搜索历史隐藏后，结果/空态/错误/加载态顶部与悬浮顶栏底部的呼吸间距（vp，与网格 rowsGap 同档） */
+const CONTENT_TOP_GAP: number = 12;
 /** 胶囊内右侧「搜索」按钮的尺寸（高 32、圆角 999，与评论输入框发送按钮同档） */
 const INLINE_SEARCH_BTN_HEIGHT: number = 32;
 /** 右侧高级筛选圆钮直径：与搜索胶囊/返回钮同高（全局顶栏控件统一 44） */
@@ -323,12 +327,91 @@ export struct SearchPage {
   }
 
   /**
-   * 内容首部透明 spacer：让首屏（搜索历史/筛选摘要）仍从顶栏下沿开始；
-   * Grid 有 12 的 rowsGap，spacer 行与下一行之间还会多出 12vp，所以减掉一个 gap。
+   * 内容首部透明 spacer：让首屏内容从悬浮搜索顶栏下沿开始，且两种显隐状态都不贴顶栏。
+   * Grid 的 rowsGap(12) 会额外插在 spacer 行与下一行之间，所以按历史是否显示分两种取值：
+   *  - 显示搜索历史（空白初始态）：历史区块自身 padding.top 12 已是呼吸间距，
+   *    这里减掉一个 gap，内容正好从顶栏下沿开始，不会叠成双重留白；
+   *  - 历史被隐藏（输入 / 请求中 / 已搜索出结果）：不减 gap，靠 rowsGap 让结果网格 /
+   *    空态 / 错误 / 加载态与顶栏底部保持 CONTENT_TOP_GAP(12vp) 间距。
    */
   private topSpacerHeight(): number {
-    const height: number = this.headerHeight() - Dimens.gap;
+    const height: number = this.showHistorySection()
+      ? this.headerHeight() - CONTENT_TOP_GAP
+      : this.headerHeight();
     return height > 0 ? height : 0;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 搜索历史显隐：只在「空白初始态」显示（输入/搜索中/已有结果时隐藏）
+  // ---------------------------------------------------------------------------
+
+  /** 是否已进入搜索态：请求进行中，或已发起过搜索（结果/空态/错误态都算结果页已激活） */
+  private isSearchingOrSearched(): boolean {
+    if (this.loading || this.loadingMore) {
+      return true;
+    }
+    return this.hasSearched;
+  }
+
+  /**
+   * 搜索历史区块是否渲染：历史非空，且页面仍是空白初始态 ——
+   * 输入框 trim 后为空、没有进行中的请求、尚未发起过搜索。
+   * 输入内容 / 开始搜索 / 进入结果（含空态与错误态）时整块隐藏，避免历史与结果同屏；
+   * 点「×」/ 键盘把输入删空会同时复位搜索态（见 clearKeywordAndResults），历史随即恢复显示；
+   * 重新进入搜索页等回到空白态时也会自动恢复。历史数据本身不删除。
+   */
+  private showHistorySection(): boolean {
+    if (this.histories.length === 0) {
+      return false;
+    }
+    if (this.keyword.trim().length > 0) {
+      return false;
+    }
+    return !this.isSearchingOrSearched();
+  }
+
+  // ---------------------------------------------------------------------------
+  // 清空输入：胶囊内「×」与键盘删空共用同一入口 —— 清 keyword 的同时复位搜索态
+  // ---------------------------------------------------------------------------
+
+  /** 是否还残留搜索态（结果 / 错误 / 请求中 / 已搜索标记 / 分页游标）需要复位 */
+  private hasSearchState(): boolean {
+    if (this.isSearchingOrSearched()) {
+      return true;
+    }
+    if (this.results.length > 0 || this.errorMessage.length > 0 || this.needVerify) {
+      return true;
+    }
+    return this.page > 1 || this.maxPage > 1;
+  }
+
+  /**
+   * 复位搜索态回到空白初始态：清结果 / 错误 / 请求标志与分页游标，
+   * 不动搜索历史数据、不动高级筛选条件，也不自动重新搜索；
+   * isSearchingOrSearched() 变 false 后搜索历史区块自动恢复渲染。
+   * seq 自增用于丢弃复位前已在途的响应，避免旧结果清空后又回填。
+   */
+  private resetSearchState(): void {
+    this.seq = this.seq + 1;
+    this.hasSearched = false;
+    this.results = [];
+    this.loading = false;
+    this.loadingMore = false;
+    this.errorMessage = '';
+    this.needVerify = false;
+    this.page = 1;
+    this.maxPage = 1;
+  }
+
+  /**
+   * 清空输入框并复位搜索态（胶囊内「×」与键盘删空共用入口）：
+   * 只清 keyword 输入与结果态，历史数据保留（复位后历史区块重新显示）。
+   */
+  private clearKeywordAndResults(): void {
+    this.keyword = '';
+    if (this.hasSearchState()) {
+      this.resetSearchState();
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -422,6 +505,12 @@ export struct SearchPage {
                 .placeholderColor(Theme.colors().textHint)
                 .placeholderFont({ size: 14 })
                 .caretColor(Theme.colors().primary)
+                .onChange((value: string) => {
+                  // 键盘把输入删空（与胶囊内「×」同一入口）：输入为空且还残留搜索态时复位到空白初始态
+                  if (value.length === 0) {
+                    this.clearKeywordAndResults();
+                  }
+                })
                 .onSubmit(() => {
                   this.startSearch();
                 });
@@ -432,7 +521,8 @@ export struct SearchPage {
                   .fillColor(Theme.colors().textHint)
                   .margin({ right: 6 })
                   .onClick(() => {
-                    this.keyword = '';
+                    // 清空输入的同时复位搜索态：结果/空态/错误态一起清掉，页面回到显示搜索历史的空白初始态
+                    this.clearKeywordAndResults();
                   });
               }
               // 胶囊内右侧「搜索」小按钮：primary 填充 + 白字，高 32 / 圆角 999
@@ -660,6 +750,9 @@ export struct SearchPage {
 
   /**
    * 页面内容：透明 spacer + 搜索历史/筛选摘要 + 结果网格/五态，全部放在同一个 Grid 里滚动。
+   * 搜索历史只在空白初始态渲染（见 showHistorySection），输入或出结果后整行移除、不留空块；
+   * 首行 spacer 的高度随历史显隐切换（见 topSpacerHeight）：显示历史时正好让到顶栏下沿，
+   * 隐藏历史后多留 CONTENT_TOP_GAP(12vp) 呼吸，结果/空态/错误/加载态不会贴住顶栏；
    * 这样滚动时历史与结果都会从悬浮搜索顶栏下方穿过，顶栏的渐变模糊/沉浸材质才有内容可采样；
    * 「加载更多」胶囊单独叠在网格下方，不随滚动。
    */
@@ -676,7 +769,8 @@ export struct SearchPage {
         .columnStart(0)
         .columnEnd(this.gridLastColumn());
 
-        if (this.histories.length > 0) {
+        // 搜索历史：仅空白初始态（无关键词、未搜索/不在请求中）显示；隐藏时整行不占位
+        if (this.showHistorySection()) {
           GridItem() {
             this.historySection();
           }
@@ -804,7 +898,7 @@ export struct SearchPage {
   }
 
   build() {
-    // 覆盖式骨架：内容（历史 / 筛选摘要 / 结果）铺满整页，滚动时从悬浮搜索顶栏下方穿过；
+    // 覆盖式骨架：内容（空白态历史 / 筛选摘要 / 结果）铺满整页，滚动时从悬浮搜索顶栏下方穿过；
     // 顶栏作为最后绘制层盖在内容之上，MaterialSurface 的渐变模糊/沉浸材质有内容可采样。
     Stack({ alignContent: Alignment.TopStart }) {
       this.searchContent();

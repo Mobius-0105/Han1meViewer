@@ -88,6 +88,11 @@ export struct FavoritesPage {
    * 只给 PullRefreshHeader 换文案用，不参与数据逻辑（KHenTai GalleryListView.ets:197）。
    */
   @State refreshStatus: RefreshStatus = RefreshStatus.Inactive;
+  /**
+   * 下拉位移（vp，Refresh.onOffsetChange 给出）：只给 PullRefreshHeader 判断「手势是否已开始」，
+   * 不参与数据逻辑（位移 > 0 才让悬浮胶囊出现，静止时不会浮着一颗「下拉刷新」）。
+   */
+  @State refreshDragOffset: number = 0;
   @State hasLoaded: boolean = false;
 
   @State onlineItems: HanimeInfo[] = [];
@@ -641,14 +646,20 @@ export struct FavoritesPage {
               this.localRow(record);
             }
           }, (record: LocalVideoRecord) => record.videoCode + '@' + record.addedAt)
+
+          // 底部安全区用列表末尾的 spacer 项让出系统导航条，不给 List 加 bottom padding：
+          // List 的 padding 会把滚动视口整体缩短，底部永远留一条不随内容滚动的页面底色带
+          // （看起来像一条固定底栏压住卡片底部）；spacer 属于滚动内容，视口铺满全屏，
+          // 卡片可以滚到系统导航条区域，停下时最后一张也停在 spacer 之上。
+          ListItem() {
+            Row()
+              .width('100%')
+              .height(this.navBarHeight + 16);
+          }
         }
         .width('100%')
         .height('100%')
-        .padding({
-          left: Dimens.pagePadding,
-          right: Dimens.pagePadding,
-          bottom: this.navBarHeight + 16
-        })
+        .padding({ left: Dimens.pagePadding, right: Dimens.pagePadding })
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring);
       }
@@ -656,7 +667,11 @@ export struct FavoritesPage {
       .height('100%')
       // 跟手 1:1 + 触发距离 110（同 KHenTai GalleryListView.ets:886-889）
       .pullDownRatio(1)
-      .refreshOffset(110)
+      .refreshOffset(150)
+      // 跟手位移写进 @State：PullRefreshHeader 用它判断手势是否已经开始（>0 才显示胶囊）
+      .onOffsetChange((offset: number) => {
+        this.refreshDragOffset = offset;
+      })
       .onRefreshing(() => {
         this.loadLocal(true);
       })
@@ -779,10 +794,18 @@ export struct FavoritesPage {
                 .textAlign(TextAlign.Center);
             }
           }
+
+          // 底部安全区用列表末尾的 spacer 项（同上：不能用 List 的 bottom padding，
+          // 那会把滚动视口缩短、在底部留下一条不随内容滚动的页面底色带）
+          ListItem() {
+            Row()
+              .width('100%')
+              .height(this.navBarHeight + 16);
+          }
         }
         .width('100%')
         .height('100%')
-        .padding({ top: 6, bottom: this.navBarHeight + 16 })
+        .padding({ top: 6 })
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
         .onReachEnd(() => {
@@ -793,7 +816,11 @@ export struct FavoritesPage {
       .height('100%')
       // 与本地布局同一套手感参数（两个 Refresh 必须一致，否则切模式时手会「变」）
       .pullDownRatio(1)
-      .refreshOffset(110)
+      .refreshOffset(150)
+      // 与本地布局同一套接线（两个 Refresh 都必须有，否则切模式时胶囊出现的时机不一样）
+      .onOffsetChange((offset: number) => {
+        this.refreshDragOffset = offset;
+      })
       .onRefreshing(() => {
         this.loadOnline(true);
       })
@@ -818,6 +845,7 @@ export struct FavoritesPage {
       PullRefreshHeader({
         status: this.refreshStatus,
         refreshing: this.refreshing,
+        dragOffset: this.refreshDragOffset,
         topInset: this.statusBarHeight + Dimens.topBarHeight
       });
 

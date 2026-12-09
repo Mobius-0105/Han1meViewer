@@ -5,7 +5,7 @@
  * 不包含主题色（见 common/Theme.ets）与 Toast（见 common/Toast.ets）。
  *
  * 固定 AppStorage 键：baseUrl / backupCdn / themeMode / userId / username /
- * avatarUrl / loggedIn / qualityIndex / playerSpeed。
+ * avatarUrl / loggedIn / qualityIndex / playerSpeed / longPressSpeedEnabled。
  *
  * 页面用 `@StorageLink('themeMode')` / `@StorageProp('loggedIn')` 等响应变化。
  * AppSettings.init 内部已经写过一次 AppStorage；AppState.init 可再调一次，
@@ -27,6 +27,7 @@ export class AppState {
     AppStorage.setOrCreate<boolean>('loggedIn', settings.isLoggedIn());
     AppStorage.setOrCreate<number>('qualityIndex', settings.getPlayerQualityIndex());
     AppStorage.setOrCreate<number>('playerSpeed', settings.getPlayerSpeed());
+    AppStorage.setOrCreate<boolean>('longPressSpeedEnabled', settings.getLongPressSpeedEnabled());
   }
 
   /** 登录态变更（同时持久化并刷新 AppStorage 'loggedIn'）。 */

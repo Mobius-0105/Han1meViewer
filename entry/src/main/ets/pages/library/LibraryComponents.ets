@@ -189,6 +189,11 @@ export struct SwitchRow {
   @Prop title: string = '';
   @Prop subtitle: string = '';
   @Prop isOn: boolean = false;
+  /**
+   * 行内元素对齐方式：false = 垂直居中（其它页面保持原观感）；
+   * true = 顶部对齐（设置页二级页使用：开关/图标与标题同一水平线，副标题在其下方，不被行高拉低）。
+   */
+  @Prop alignTop: boolean = false;
   onToggle: (value: boolean) => void = (value: boolean) => {
   };
 
@@ -232,6 +237,7 @@ export struct SwitchRow {
 
       Toggle({ type: ToggleType.Switch, isOn: this.isOn })
         .selectedColor(Theme.colors().primary)
+        .margin({ top: this.alignTop ? 2 : 0 })
         .onChange((value: boolean) => {
           this.onToggle(value);
         });
@@ -239,6 +245,9 @@ export struct SwitchRow {
     .width('100%')
     .constraintSize({ minHeight: 52 })
     .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+    // 设置页二级页（alignTop=true）：图标/文字/开关顶部对齐，开关与标题同线；
+    // 其它页面保持原来的垂直居中观感。
+    .alignItems(this.alignTop ? VerticalAlign.Top : VerticalAlign.Center)
     .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.97 });
   }
 }

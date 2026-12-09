@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.hanime1.harmony",
     "vendor": "yenaly",
-    "versionCode": 1000324,
-    "versionName": "1.31.14",
+    "versionCode": 1000340,
+    "versionName": "1.31.30",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }

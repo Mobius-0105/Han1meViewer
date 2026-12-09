@@ -65,6 +65,16 @@ const HOME_SECTION_KEYS: string[] = [
   '新番預告'
 ];
 
+/**
+ * CSRF token 快速探测正则（extractCsrfTokenFromHtml 用）：
+ * 只找标签里有没有 `name=_token` / `name=csrf-token`，再从同一标签里取 value / content。
+ * 属性顺序不限；命中失败时回退完整 DOM 解析，所以这里可以保守一点。
+ */
+const CSRF_INPUT_TAG: RegExp = /<input\b[^>]*\bname\s*=\s*["']_token["'][^>]*>/i;
+const CSRF_INPUT_VALUE: RegExp = /\bvalue\s*=\s*["']([^"']+)["']/i;
+const CSRF_META_TAG: RegExp = /<meta\b[^>]*\bname\s*=\s*["']csrf-token["'][^>]*>/i;
+const CSRF_META_CONTENT: RegExp = /\bcontent\s*=\s*["']([^"']+)["']/i;
+
 /** 空对象工厂：只在本文件内做局部兜底 */
 function emptySearchPage(): SearchPage {
   const page: SearchPage = { list: [], maxPage: 1 };
@@ -144,6 +154,57 @@ function extractCsrf(body: HtmlNode, doc: HtmlDocument): string {
   }
   const meta: HtmlNode | null = doc.selectFirst('meta[name=csrf-token]');
   return attrOf(meta, 'content').trim();
+}
+
+/**
+ * 从任意 HTML 里提取当前会话的 CSRF token（HanimeApi.fetchCsrfToken 的解析入口）。
+ *
+ * 优先级与页面解析完全一致：`input[name=_token].value` → `meta[name=csrf-token].content`
+ * （站点 2026 快照里未登录首页只有 meta 带 token，所以不能只读 input）。
+ * 空 HTML / 解析失败返回 ''，由调用方回退 CookieStore 的 XSRF-TOKEN。
+ *
+ * 实现上先用正则做一次**廉价探测**（HttpClient 每次拿到 HTML 都会顺手同步缓存，
+ * 不能为了一个 token 把整页 DOM 再解析一遍），正则没命中再回退完整 DOM 解析
+ * （兼容属性顺序/引号写法差异）。
+ */
+export function extractCsrfTokenFromHtml(html: string): string {
+  const text: string = html.trim();
+  if (text.length === 0) {
+    return '';
+  }
+  const fast: string = extractCsrfByRegex(html);
+  if (fast.length > 0) {
+    return fast;
+  }
+  try {
+    const doc: HtmlDocument = parseHtml(html, '');
+    return extractCsrf(doc.body(), doc).trim();
+  } catch (rawError) {
+    // 站点改版 / 半截 HTML 时不能让「取 token」本身失败：交给 cookie 回退
+    return '';
+  }
+}
+
+/** 正则快速路径：先找 `input[name=_token]`，再找 `meta[name=csrf-token]` */
+function extractCsrfByRegex(html: string): string {
+  const inputTag: RegExpMatchArray | null = html.match(CSRF_INPUT_TAG);
+  if (inputTag !== null) {
+    const value: RegExpMatchArray | null = inputTag[0].match(CSRF_INPUT_VALUE);
+    if (value !== null) {
+      const token: string = value[1].trim();
+      if (token.length > 0) {
+        return token;
+      }
+    }
+  }
+  const metaTag: RegExpMatchArray | null = html.match(CSRF_META_TAG);
+  if (metaTag !== null) {
+    const content: RegExpMatchArray | null = metaTag[0].match(CSRF_META_CONTENT);
+    if (content !== null) {
+      return content[1].trim();
+    }
+  }
+  return '';
 }
 
 /** 从 URL 里提取 `/user/(\d+)` */

@@ -10,6 +10,7 @@
 import { webview } from '@kit.ArkWeb';
 import { AppState } from '../../logic/state/AppState';
 import { CookieStore } from '../../logic/net/CookieStore';
+import { HanimeApi } from '../../logic/net/HanimeApi';
 import { AppSettings } from '../../logic/settings/AppSettings';
 import { Toast } from '../../common/Toast';
 import { notifyLibraryChanged } from './LibraryViewModel';
@@ -28,22 +29,32 @@ export class SessionActions {
   static logout(): void {
     AppState.logout();
     CookieStore.getInstance().clear();
+    // 顺带清掉写操作缓存的 CSRF token：下一个会话不能复用旧 token
+    HanimeApi.getInstance().clearCsrfToken();
     SessionActions.clearWebViewCookies();
     notifyLibraryChanged();
   }
 
   /**
-   * 登录过期统一处理：清 cookie / 登录态 / WebView cookie，并 Toast 提示。
+   * 登录过期统一处理：清 cookie / 登录态 / WebView cookie（以及缓存的 CSRF token）。
    *
-   * **不强制跳转登录页**（避免打断用户正在看的页面）：需要登录的操作会由业务页自行提示，
-   * 用户可点「我的 → 登录」重新登录。业务页 catch 到 LoginExpiredError 时调用本方法。
-   * Toast 5s 内只提示一次（收藏/评论/订阅等多个请求可能同时返回登录失效）。
+   * @param notify 是否由本方法 Toast 提示。业务页若要使用自己的文案（如视频页
+   *   「登录已失效，请重新登录」并直接跳登录页），传 false 避免连弹两条。
+   *   默认 true，保持其它页面原有行为不变。
+   *
+   * **默认不强制跳转登录页**（避免打断用户正在看的页面）；视频页写操作是例外：
+   * 它 catch 到 LoginExpiredError 后调用本方法（notify=false）并自行 Router.openLogin()，
+   * 对齐上游 MainActivity `onRequireLogin = { gotoLoginActivity() }` 的行为。
    */
-  static onSessionExpired(): void {
+  static onSessionExpired(notify: boolean = true): void {
     AppState.logout();
     CookieStore.getInstance().clear();
+    HanimeApi.getInstance().clearCsrfToken();
     SessionActions.clearWebViewCookies();
     notifyLibraryChanged();
+    if (!notify) {
+      return;
+    }
     const now: number = Date.now();
     if (now - SessionActions.lastExpiredToastAt < EXPIRED_TOAST_INTERVAL_MS) {
       return;

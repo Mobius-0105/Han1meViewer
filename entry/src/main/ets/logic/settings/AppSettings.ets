@@ -9,7 +9,7 @@
  *    必须 flush 才会真正写文件；
  *  - 关键 UI 项固定使用下面这些 AppStorage 键（与根 agent 约定）：
  *    baseUrl / backupCdn / themeMode / userId / username / avatarUrl / loggedIn /
- *    qualityIndex / playerSpeed / playerBottomProgress /
+ *    qualityIndex / playerSpeed / playerBottomProgress / longPressSpeedEnabled /
  *    screenOrientationLock（'system' | 'portrait' | 'landscape'）。
  *
  * 默认值对齐 Android Preferences：站点 https://hanime1.me/、默认 UA、备用 CDN 关闭、
@@ -54,6 +54,8 @@ const KEY_HOME_BANNER_HIDDEN: string = 'homeBannerHidden';
 const KEY_DOUBLE_TAP_SEEK: string = 'doubleTapSeekEnabled';
 /** 播放区中间竖滑切换全屏（上滑退出、下滑进入） */
 const KEY_SWIPE_FULLSCREEN: string = 'swipeFullscreenEnabled';
+/** 长按画面临时 2 倍速（关闭后长按不再加速 / 不显示「2x 倍速中」提示） */
+const KEY_LONG_PRESS_SPEED: string = 'longPressSpeedEnabled';
 /** 主题强调色（PuraPily 风格：默认 #007DFF，可切换） */
 const KEY_THEME_COLOR: string = 'themeColor';
 const DEFAULT_THEME_COLOR: string = '#007DFF';
@@ -180,6 +182,8 @@ export class AppSettings {
   private homeBannerHidden: boolean = false;
   private doubleTapSeekEnabled: boolean = true;
   private swipeFullscreenEnabled: boolean = true;
+  /** 长按画面临时 2 倍速（默认开启） */
+  private longPressSpeedEnabled: boolean = true;
   private themeColor: string = DEFAULT_THEME_COLOR;
   /** 屏幕方向锁：'system'（默认）/ 'portrait' / 'landscape' */
   private screenOrientationLock: ScreenOrientationLock = 'system';
@@ -433,6 +437,16 @@ export class AppSettings {
     AppStorage.setOrCreate<boolean>('swipeFullscreenEnabled', value);
   }
 
+  getLongPressSpeedEnabled(): boolean {
+    return this.longPressSpeedEnabled;
+  }
+
+  setLongPressSpeedEnabled(value: boolean): void {
+    this.longPressSpeedEnabled = value;
+    this.persist(KEY_LONG_PRESS_SPEED, value);
+    AppStorage.setOrCreate<boolean>('longPressSpeedEnabled', value);
+  }
+
   getWatchHistoryEnabled(): boolean {
     return this.watchHistoryEnabled;
   }
@@ -560,6 +574,7 @@ export class AppSettings {
     this.homeBannerHidden = this.readBoolean(KEY_HOME_BANNER_HIDDEN, false);
     this.doubleTapSeekEnabled = this.readBoolean(KEY_DOUBLE_TAP_SEEK, true);
     this.swipeFullscreenEnabled = this.readBoolean(KEY_SWIPE_FULLSCREEN, true);
+    this.longPressSpeedEnabled = this.readBoolean(KEY_LONG_PRESS_SPEED, true);
     this.themeColor = this.readString(KEY_THEME_COLOR, DEFAULT_THEME_COLOR);
     this.screenOrientationLock =
       normalizeScreenOrientationLock(this.readString(KEY_SCREEN_ORIENTATION_LOCK, SCREEN_ORIENTATION_SYSTEM));
@@ -581,8 +596,15 @@ export class AppSettings {
     AppStorage.setOrCreate<boolean>('loggedIn', this.loggedIn);
     AppStorage.setOrCreate<number>('qualityIndex', this.playerQualityIndex);
     AppStorage.setOrCreate<number>('playerSpeed', this.playerSpeed);
+    AppStorage.setOrCreate<string>('userAgent', this.userAgent);
+    AppStorage.setOrCreate<string>('cookieString', this.cookieString);
     AppStorage.setOrCreate<boolean>('useImmersiveMaterial', this.useImmersiveMaterial);
+    AppStorage.setOrCreate<boolean>('watchHistoryEnabled', this.watchHistoryEnabled);
     AppStorage.setOrCreate<boolean>('playerBottomProgress', this.playerBottomProgress);
+    AppStorage.setOrCreate<boolean>('homeBannerHidden', this.homeBannerHidden);
+    AppStorage.setOrCreate<boolean>('doubleTapSeekEnabled', this.doubleTapSeekEnabled);
+    AppStorage.setOrCreate<boolean>('swipeFullscreenEnabled', this.swipeFullscreenEnabled);
+    AppStorage.setOrCreate<boolean>('longPressSpeedEnabled', this.longPressSpeedEnabled);
     AppStorage.setOrCreate<string>('themeColor', this.themeColor);
     AppStorage.setOrCreate<string>('screenOrientationLock', this.screenOrientationLock);
     AppStorage.setOrCreate<boolean>('useBuiltInHosts', this.useBuiltInHosts);

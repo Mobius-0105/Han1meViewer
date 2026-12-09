@@ -35,6 +35,11 @@ export struct PlaylistDetailPage {
   @State refreshing: boolean = false;
   /** 下拉手势阶段：只给 PullRefreshHeader 换文案用（KHenTai GalleryListView.ets:197） */
   @State refreshStatus: RefreshStatus = RefreshStatus.Inactive;
+  /**
+   * 下拉位移（vp，Refresh.onOffsetChange 给出）：只给 PullRefreshHeader 判断「手势是否已开始」，
+   * 不参与数据逻辑（位移 > 0 才让悬浮胶囊出现，静止时不会浮着一颗「下拉刷新」）。
+   */
+  @State refreshDragOffset: number = 0;
   @State errorMessage: string = '';
 
   private disposed: boolean = false;
@@ -195,10 +200,19 @@ export struct PlaylistDetailPage {
                 .textAlign(TextAlign.Center);
             }
           }
+
+          // 底部安全区用列表末尾的 spacer 项让出系统导航条，不给 List 加 bottom padding：
+          // List 的 padding 会把滚动视口整体缩短，底部永远留一条不随内容滚动的页面底色带
+          // （看起来像一条固定底栏压住卡片底部）；spacer 属于滚动内容，视口铺满全屏，
+          // 卡片可以滚到系统导航条区域，停下时最后一张也停在 spacer 之上。
+          ListItem() {
+            Row()
+              .width('100%')
+              .height(this.navBarHeight + 16);
+          }
         }
         .width('100%')
         .height('100%')
-        .padding({ bottom: this.navBarHeight + 16 })
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
         .onReachEnd(() => {
@@ -209,7 +223,11 @@ export struct PlaylistDetailPage {
       .layoutWeight(1)
       // 跟手 1:1 + 触发距离 110，与其它列表页同一套手感（KHenTai GalleryListView.ets:886-889）
       .pullDownRatio(1)
-      .refreshOffset(110)
+      .refreshOffset(150)
+      // 跟手位移写进 @State：PullRefreshHeader 用它判断手势是否已经开始（>0 才显示胶囊）
+      .onOffsetChange((offset: number) => {
+        this.refreshDragOffset = offset;
+      })
       .onRefreshing(() => {
         this.load(true);
       })
@@ -232,6 +250,7 @@ export struct PlaylistDetailPage {
       PullRefreshHeader({
         status: this.refreshStatus,
         refreshing: this.refreshing,
+        dragOffset: this.refreshDragOffset,
         topInset: this.statusBarHeight + Dimens.topBarHeight
       });
 

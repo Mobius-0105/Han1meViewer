@@ -182,6 +182,8 @@ export class Dimens {
   /** 轮播/大面板/弹层圆角 */
   static readonly panelRadius: number = 30;
   static readonly titleSize: number = 17;
+  /** 主界面 Tab 页悬浮顶栏标题（比通用 titleSize 更大，与右侧 44 圆钮视觉平衡） */
+  static readonly tabTitleSize: number = 24;
   static readonly subtitleSize: number = 15;
   static readonly bodySize: number = 14;
   static readonly captionSize: number = 12;

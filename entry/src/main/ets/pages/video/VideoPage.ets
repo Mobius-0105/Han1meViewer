@@ -23,20 +23,38 @@
  *       作者行右侧「作品 ▼」小胶囊 → **作者作品二级面板**：全屏遮罩 + 居中沉浸材质网格，
  *       竖屏 2 列 / 横屏 4 列，网格在面板内独立滚动，不与简介页 Scroll 抢手势）→ 标签 chips
  *       → 系列播放列表（行高 167 = VideoCard 160 宽卡实际高度 165 + 2 余量，与底部网页入口间距 ≈16，
- *       不再留 50+ 空白）；
- *     - 评论 tab：独立滚动的 CommentSection（embedded）+ 悬浮评论输入框
- *       （高 48 / 圆角 24，浮在列表上方；三层 Stack：最底「保险实底」/ 沉浸材质层 / 输入条内容，
- *        材质层键盘收起与弹起都常驻，内容层 zIndex 最高、永远可见可点；
- *        评论数「评论 N」以 12 号次级色小标签渲染在输入胶囊内部左侧，不再占用列表顶部；
- *        键盘态为**手动避让**：输入框聚焦时窗口避让模式切 NONE，输入条按 keyboardHeight + 12 上抬，
- *        列表底部预留同步加键盘高度；失焦后恢复系统 OFFSET 避让。未登录时为「登录后参与评论」胶囊，
- *        同样显示评论数）+ 输入框正上方一行：左侧**评论排序胶囊**（36 高 / 圆角 18 / GlassCapsule
- *        kind 'composer' 系统沉浸材质，⇅ + 当前排序名；点击弹**自定义沉浸材质排序弹窗**：
- *        站点顺序 / 最新 / 最早 / 回复最多 / 最多点赞 / 最多点踩，对齐上游 CommentSortType，
- *        切换只客户端重排已加载评论）、
- *        右侧**独立圆形刷新钮**（40 圆 / GlassCapsule kind 'composer'，点击自增 commentReloadToken
- *        重新拉列表，未登录也显示）；评论条目的举报 / 子回复点赞由 CommentSection / CommentItemView 处理；
- *       列表顶部只留 4 的呼吸间距，底部为输入框 + 键盘避让留白。
+ *       不再留 50+ 空白；标题行右侧「全部 N ›」→ **系列视频二级面板**：与作者作品面板同款的全屏遮罩 +
+ *       居中沉浸材质网格，竖屏 2 列 / 横屏 4 列，内容就是本区块 playlistVideos() 的全部条目，
+ *       本地数据无网络请求 / 加载态，返回键按「回复 → 系列 → 作者作品」逐层关闭）；
+ *     - 评论 tab：独立滚动的 CommentSection（embedded）+ **PuraPily 两级评论输入结构**：
+ *       ① 一级触发条（常驻评论 Tab 底部一行，左右 12 / 底部 navBarHeight + 4 / 高 48）：
+ *          左侧触发条 layoutWeight(1)（高 48 / 圆角 24 / GlassCapsule 沉浸材质 + 描边，
+ *          内容「说点什么…」或「回复 @xxx…」13 号 hint 色单行省略 + 右侧 ✎ 小图标，
+ *          它本身不可输入，点击只负责打开二级输入框并拉起键盘；
+ *          右侧依次是排序胶囊（高 48 / 圆角 24 / 宽 108，⇅ + 当前排序名，点击弹**自定义沉浸材质
+ *          排序弹窗**：站点顺序 / 最新 / 最早 / 回复最多 / 最多点赞 / 最多点踩，对齐上游
+ *          CommentSortType，切换只客户端重排已加载评论）与回顶圆钮（48×48 / 圆角 24，点击把评论
+ *          列表滚回顶部）；三者同高、垂直居中、间距 8；
+ *          未登录时触发条显示「登录后参与评论」，点击跳登录页；
+ *       ② 二级输入框（点一级触发条后从底部滑入 220ms，位于**输入法上方**，底部 margin =
+ *          keyboardHeight + 8，键盘收起时先按 navBar + 4 兜底）：宽 100%（左右 12）、圆角 22 的
+ *          材质面板（GlassCapsule + composerMaterialKey 重建机制），内容为 CommentInputBar
+ *          二级编辑器模式：两行 TextArea（maxLines 4 框内滚动）+ 48 高工具栏（左「回复 @xxx ×」
+ *          chip，无回复目标时留空，右「发布」按钮 14 号白字 / 高 32 / 圆角 18 / 空内容或发送中 0.4 禁用），
+ *          挂载即 autoFocus 拉起键盘；键盘收起 / 发送成功 / 点遮罩 → 关闭、清焦点、回到一级触发条；
+ *          发送失败保留草稿并保持二级打开；
+ *       键盘为**手动避让**（仅评论输入期间）：窗口避让模式切 NONE，输入条 / 二级输入框按
+ *       keyboardHeight 上抬，评论列表底部预留同步加键盘高度；失焦后恢复系统 OFFSET 避让。
+ *       键盘高度除 EntryAbility / 本页的 keyboardHeightChange 监听外，还有 TYPE_KEYBOARD 回避区
+ *       轮询兜底（监听注册失败也能手动上抬）；
+ *       评论条目的举报 / 子回复点赞由 CommentSection / CommentItemView 处理；
+ *       列表顶部只留 4 的呼吸间距，底部为一级触发条 + 键盘避让留白。
+ *       「查看更多回复」打开 **PuraPily「评论详情」式底部面板**（ReplyPanel）：**只覆盖评论 Tab 内容区**
+ *       （挂在评论 Tab 的 Stack 内：区域宽通栏、底部对齐评论内容区底部、顶部 12 圆角），
+ *       「评论详情」标题行 + 0.5 分割线、原评论完整卡 + 相关回复排序 + 回复列表、底部 44 状态行，
+ *       悬浮圆角输入条（写回复 / 回复 @xxx，聚焦弹键盘）；面板高度 = min(评论区高 92%, 评论区高 - 键盘高 - 8)，
+ *       滑入 280ms / 滑出 220ms，支持标题行下滑关闭；面板期间同样保持 NONE 手动避让，
+ *       按 keyboardHeight 整体上抬并同步收紧高度（输入条始终在输入法上方，面板不盖到播放器）。
  *     - 相关推荐 tab（第 3 个）：2 列 Grid（columnsTemplate '1fr 1fr'、行列间距 12、左右 12 页面边距）
  *       渲染**本页自绘的竖版卡片**（RelatedVideoCard，名称区紧凑、封面**固定 3:4**），点击仍走
  *       openOtherVideo（先暂停落盘再跳转）；列表来自详情接口的 `video.relatedHanimes`，详情返回即落地
@@ -55,7 +73,7 @@
  *     任何 tab 内容的 opacity 都恒为 1、translate 恒为 0，旧 / 新 tab 都不会被打空。
  *  3. 动画：控制层显隐 180ms、动作按钮 clickEffect + 选中弹簧 1→1.18→1、
  *     全屏切换 animateTo 240ms 宽高过渡、收藏/点赞选中弹簧；
- *     评论悬浮输入框 / 刷新钮页面出现即最终态，**不参与 Tab 切换动画**（避免闪一下）。
+ *     评论一级触发条（含排序 / 回顶按钮）页面出现即最终态，**不参与 Tab 切换动画**（避免闪一下）。
  *  4. 播放器左上角：返回圆钮单击 = 全屏退出 / 返回上一页；其右侧独立「回首页」圆钮
  *     （InlinePlayer 的 onReturnHome → returnHomeFromPlayer：暂停落盘 + 恢复方向锁/系统栏
  *      + Router.popToRoot() 清栈 + AppStorage['requestTab'] = 0 切首页 Tab + Toast 反馈）。
@@ -107,7 +125,7 @@ import { Theme, Dimens } from '../../common/Theme';
 import { Glass } from '../../common/Glass';
 import { Router, RouteParam, CF_VERIFY_TICK_KEY } from '../../common/Router';
 import { Toast } from '../../common/Toast';
-import { BusinessError, pasteboard } from '@kit.BasicServicesKit';
+import { BusinessError, Callback, pasteboard } from '@kit.BasicServicesKit';
 import {
   LoadingView,
   RatingBar,
@@ -144,15 +162,16 @@ import {
 } from '../../core/parser/CommentParser';
 import {
   applyArtistSubscribed,
+  applyReplyIncrement,
   applyVideoFavorite,
   applyVideoRating,
   buildLocalRecord,
   likeRatio,
   normalizeIntroduction
 } from '../../viewmodel/video/VideoUiUtils';
-import { CommentInputBar } from './CommentInputBar';
+import { CommentComposerCtrl, CommentInputBar } from './CommentInputBar';
 import { CommentPanelHandle, CommentSection } from './CommentSection';
-import { ReplyPanel } from './ReplyPanel';
+import { ReplyPanel, replySheetHeight } from './ReplyPanel';
 import { InlinePlayer, InlinePlayerHandle } from './InlinePlayer';
 import { ErrorStateView, InlineEmptyRow, InlineErrorRow, InlineLoadingRow } from './StateViews';
 import { RelatedVideoCard } from './RelatedVideoCard';
@@ -223,34 +242,58 @@ const PLAYER_HANDLE_AREA_HEIGHT: number = 16;
 const COLLAPSED_PROGRESS_HEIGHT: number = 3;
 /** 折叠态常显进度条轨道颜色（半透明白；把手热区是播放器黑底） */
 const COLLAPSED_PROGRESS_TRACK: string = '#4DFFFFFF';
+/**
+ * 折叠态常显进度条「已缓冲」段颜色（白 0.5）：与 InlinePlayer 主进度条 / 常显进度条的
+ * 已缓冲灰段同一个色值，折叠前后视觉连续。
+ */
+const COLLAPSED_PROGRESS_BUFFERED: string = '#80FFFFFF';
 /** 把手拖拽触发阈值（vp）：上滑折叠，折叠态下滑展开，展开态下滑进入全屏 */
 const HANDLE_DRAG_THRESHOLD: number = 48;
 /** 展开态往下拖时的阻尼反馈上限（vp）：只给一点「拉得动」的手感，松手过阈值进全屏 */
 const PLAYER_PULL_FEEDBACK: number = 96;
 /** 还没拿到窗口尺寸时的兜底宽度 */
 const FALLBACK_VIEWPORT_WIDTH: number = 360;
-/** 悬浮评论输入框高度（PuraPily 风格收紧：56 → 48，圆角 = 高度一半 = 24） */
-const COMPOSER_HEIGHT: number = 48;
 /**
- * 评论列表悬浮刷新圆钮（原顶部「评论数 + 刷新」胶囊的刷新入口，已单独悬浮到底部输入框上方右侧）：
- *  - 直径 40 / 圆角 20，与悬浮输入框 / 底栏同一套 GlassCapsule 沉浸材质（kind 'composer'）；
- *  - 位置：悬浮评论输入框正上方、右侧对齐（右侧 12 = 输入框左右页边距），
- *    与输入框放在同一列，键盘态随 composerBottomMargin 一起上抬；
- *  - 点击沿用 commentReloadToken 自增触发 CommentSection 重新拉首屏；未登录也显示（用于重新拉列表）。
+ * 一级评论触发条（PuraPily FloatingCommentEntry 式，常驻评论 Tab 底部一行）：
+ *  - 左侧触发条：高 48 / 圆角 24（= 高一半，胶囊形），GlassCapsule kind 'composer' 沉浸材质 +
+ *    1vp 描边；内容「说点什么…」/「回复 @xxx…」（13 号 hint 色、单行省略、右侧 ✎ 小图标）；
+ *  - 它本身**不可输入**：点击只负责打开二级输入框并拉起键盘（PuraPily 的一级入口语义）；
+ *  - 未登录时同一位置显示「登录后参与评论」，点击跳登录页（高同样 48）。
  */
-const COMMENT_REFRESH_SIZE: number = 40;
-/** 刷新圆钮底边与输入框顶边之间的间距（vp） */
-const COMMENT_REFRESH_GAP: number = 8;
+const COMPOSER_TRIGGER_HEIGHT: number = 48;
+const COMPOSER_TRIGGER_RADIUS: number = COMPOSER_TRIGGER_HEIGHT / 2;
+/** 一级触发条与右侧排序胶囊 / 回顶圆钮之间的水平间距（vp） */
+const COMPOSER_TRIGGER_GAP: number = 8;
 /**
- * 评论排序胶囊（输入框正上方左侧，与右侧刷新圆钮同一行）：
- *  - 高 36 / 圆角 18（= 高度一半，胶囊形）：改用 GlassCapsule kind 'composer'，与搜索胶囊 /
- *    刷新圆钮 / 悬浮底栏同一档系统沉浸材质，不再用普通 chipTint 实底 + 描边；
- *  - 固定宽度：按最长排序名（4 字）+ ⇅ 图标 + 左右 12 内边距预留，切换排序时胶囊宽度不跳变；
- *  - 内容层（文字 / 图标）在材质层之上，并带 1vp glassBorder 描边（与搜索胶囊做法一致），
- *    材质不可用时由 GlassCapsule 内部回退 chipTint + 薄模糊 + 描边，深浅色都可读。
+ * 二级评论输入框（PuraPily CommentInputBar 编辑器式弹层）：
+ *  - 两行编辑区 52（2 × 22 行高 + 上下各 4）+ 工具栏 48 = 100，由 CommentInputBar 通过
+ *    onHeightChange 回传、composerSurfaceHeight 跟随（材质底板 / 列表留白都读它）；
+ *  - 宽度 100%（左右 12 页边距）、底板圆角 22（PuraPily 输入底板 20~22 档）；
+ *  - 从底部滑入 220ms / 滑出 200ms，位于输入法上方（底部 margin = keyboardHeight + 8）。
  */
-const COMMENT_SORT_PILL_HEIGHT: number = 36;
-const COMMENT_SORT_PILL_WIDTH: number = 96;
+const COMPOSER_SECONDARY_HEIGHT: number = 100;
+/** 二级输入框底板圆角（PuraPily 输入底板 20~22 档） */
+const COMPOSER_RADIUS: number = 22;
+/** 二级输入框滑入起点 / 收起终点的纵向位移（vp）：足够让它整体滑出评论内容区底边 */
+const COMPOSER_PANEL_SLIDE: number = 160;
+const COMPOSER_PANEL_OPEN_MS: number = 220;
+const COMPOSER_PANEL_CLOSE_MS: number = 200;
+/** 挂载后等一帧再播滑入动画：同一帧挂载 + 动画会被首帧布局吞掉（直接出现在展开位） */
+const COMPOSER_PANEL_OPEN_DELAY_MS: number = 20;
+/** 二级输入框贴键盘上沿的呼吸间距（vp）；键盘收起时退回 navBarHeight + 4 兜底 */
+const COMPOSER_PANEL_KEYBOARD_GAP: number = 8;
+/**
+ * 评论工具按钮（与一级触发条同一行、高度统一 48、垂直居中、间距 8）：
+ *  - 排序胶囊：高 48 / 圆角 24 / 宽 108（⇅ + 当前排序名，切换排序时宽度不跳变）；
+ *  - 回顶圆钮：48×48 / 圆角 24（↑ 图标 18~20，点击把评论列表滚回顶部）；
+ *  - 外观沿用 GlassCapsule kind 'composer' 沉浸材质 + 1vp glassBorder 描边，与触发条同档。
+ */
+const COMMENT_REFRESH_SIZE: number = 48;
+const COMMENT_SORT_PILL_HEIGHT: number = 48;
+const COMMENT_SORT_PILL_RADIUS: number = COMMENT_SORT_PILL_HEIGHT / 2;
+const COMMENT_SORT_PILL_WIDTH: number = 108;
+/** 排序 ⇅ / 回顶 ↑ 图标字号（18~20 档） */
+const COMMENT_SORT_ICON_SIZE: number = 19;
 /**
  * 评论排序弹窗（自定义，替代系统 ActionSheet：样式完全受控且带同源沉浸材质）：
  *  - 面板宽 88%（max 340）/ 圆角 26 / 固定高 352；
@@ -285,11 +328,34 @@ const COMMENT_LIST_TOP_INSET: number = 4;
  *    把输入条精确抬到输入法上沿再留 12vp 呼吸；键盘收起时恢复 `navBarHeight + 4`；
  *  - 评论列表底部预留高度（commentComposerReservedHeight）同步加上键盘高度，最后一条评论可滚到键盘上方；
  *  - 输入框失焦 / 页面销毁时把避让模式恢复为 `KeyboardAvoidMode.OFFSET`，
- *    避免其他页面（登录页等）的输入框因为本页遗留的 NONE 而不避让。
+ *    避免其他页面（登录页等）的输入框因为本页遗留的 NONE 而不避让；
+ *  - 键盘高度来源不可靠时（监听注册失败）由 TYPE_KEYBOARD 回避区轮询兜底，
+ *    没有可用高度来源则不切 NONE（退回系统 OFFSET），见 ensureKeyboardListener / startKeyboardPoll。
  *
- * 该模式设置在 UIContext（窗口级），因此只在「评论输入框聚焦」期间切换，绝不整页常驻。
+ * 该模式设置在 UIContext（窗口级），因此只在「评论输入框聚焦 / 回复面板打开」期间切换，绝不整页常驻。
  */
 const KEYBOARD_MANUAL_AVOID: boolean = true;
+/**
+ * 键盘高度轮询兜底：窗口的 keyboardHeightChange 监听在部分窗口 / 设备上注册失败（或注册成功但不上报），
+ * 此时改轮询回避区 `getWindowAvoidAreaIgnoringVisibility(TYPE_KEYBOARD)` 的 bottomRect.height 拿高度。
+ * 间隔 120ms：输入法弹起 / 收起约 200~300ms，够跟上又不至于空转太多；单一 timer id，先清再设。
+ */
+const KEYBOARD_POLL_INTERVAL_MS: number = 120;
+/** 轮询连续拿不到主窗口的容忍次数（约 1.2s），超过就停，避免窗口长期不可用时空转 */
+const KEYBOARD_POLL_MAX_NULL_WINDOW_TICKS: number = 10;
+/** 轮询最长持续时间（约 18s）：兜底防止「键盘没弹起 / 高度一直为 0 但未进入停止条件」时空转 */
+const KEYBOARD_POLL_MAX_TICKS: number = 150;
+/**
+ * 「评论详情」底部面板（PuraPily 式 bottom sheet）的开合动画：
+ *  - 打开：从评论内容区下方滑入 280ms Curve.Friction（位移由 VideoPage 外层容器 translate 驱动）；
+ *  - 关闭：向下滑出 + 遮罩淡出 220ms（卸载由定时器在动画结束后触发）。
+ */
+const REPLY_SHEET_OPEN_MS: number = 280;
+const REPLY_SHEET_CLOSE_MS: number = 220;
+/** 面板挂载后等一帧再开始滑入：否则初始位移还没落到首帧上，动画会被吞掉（直接出现在展开位） */
+const REPLY_SHEET_OPEN_DELAY_MS: number = 20;
+/** 面板滑出评论内容区的额外位移余量（vp）：确保整块面板完全离开评论内容区底边 */
+const REPLY_SHEET_HIDE_EXTRA: number = 32;
 /**
  * Tab 选中态文字颜色 / 指示条宽度过渡时长。
  * 本轮去掉了点击切换时对 TabContent 内容做 opacity / translateY 的「入场过渡」，
@@ -342,6 +408,38 @@ const AUTHOR_WORKS_PANEL_BOTTOM: number = 16;
 const AUTHOR_WORKS_STATE_HEIGHT: number = 104;
 /** 作者作品面板开合动画时长（与评论排序弹窗一致） */
 const AUTHOR_WORKS_PANEL_ANIM_MS: number = 200;
+
+/**
+ * 系列视频「全部」二级面板（简介 tab 系列区块标题行右侧「全部 N ›」打开）：
+ *  - 与作者作品面板同款：全屏遮罩 + 居中沉浸材质 GlassCapsule(kind 'panel')，开合动画 200ms Curve.Friction；
+ *  - 数据直接取详情接口已经返回的 video.playlist.video（见 playlistVideos()），不发请求、没有加载 / 失败态；
+ *  - 面板宽 = 窗口宽 92%（上限 560）、高按网格内容估算并夹到窗口高 78%、圆角 26；
+ *  - 网格竖屏 2 列 / 横屏 4 列（与作者作品面板同一口径），行列间距 Dimens.gap（12）；
+ *  - 标题行比作者作品面板多一行副标题（清单名），所以标题区高 64（作者作品是 48）。
+ *
+ * 两套面板的几何常量刻意各自独立：后续单独调其中一套的宽 / 高 / 内边距，不会把另一套带歪；
+ * 只有「同款视觉 / 动画」这层口径是两边一起对照着改的。
+ */
+const SERIES_PANEL_WIDTH_RATIO: number = 0.92;
+const SERIES_PANEL_MAX_WIDTH: number = 560;
+const SERIES_PANEL_MAX_HEIGHT_RATIO: number = 0.78;
+/** 还没拿到窗口高度时的面板高度兜底（与 AUTHOR_WORKS_PANEL_FALLBACK_HEIGHT 同一用途） */
+const SERIES_PANEL_FALLBACK_HEIGHT: number = 720;
+const SERIES_PANEL_RADIUS: number = 26;
+/** 面板内容左右内边距（网格宽度 / 卡片宽度按它扣减） */
+const SERIES_PANEL_PADDING: number = 16;
+/** 标题行高度：16 号标题 + 12 号副标题两行 + 上下呼吸（30 关闭圆钮垂直居中） */
+const SERIES_PANEL_TITLE_HEIGHT: number = 64;
+/** 面板内容区底部呼吸 */
+const SERIES_PANEL_BOTTOM: number = 16;
+/**
+ * 列表为空时的内容区高度：正常打不开（「全部」按钮只在 length > 0 时渲染，openSeriesPanel 也拦了空列表），
+ * 只有「面板开着时详情刷新成没有系列」这种极端时序才会走到，给一行提示并保持面板是一块完整圆角面板，
+ * 而不是塌成一条细缝。
+ */
+const SERIES_PANEL_STATE_HEIGHT: number = 104;
+/** 系列面板开合动画时长（与作者作品面板 / 评论排序弹窗一致） */
+const SERIES_PANEL_ANIM_MS: number = 200;
 
 /**
  * 站点「稍后再看」默认清单的 code（POST /save 的 input_id）。
@@ -429,12 +527,13 @@ export struct VideoPage {
   @StorageProp('navBarHeight') navBarHeight: number = 0;
   /**
    * 软键盘高度（EntryAbility 的 keyboardHeightChange 监听写入 AppStorage，单位 vp）。
-   * 用途只决定悬浮输入条是否贴键盘上沿：键盘上方只留 8 的呼吸间距（见 composerBottomMargin）。
+   * 用途：一级触发条 / 二级输入框是否贴键盘上沿（一级条 + 12、二级面板 + 8，见
+   * composerBottomMargin / secondaryComposerBottomMargin），以及「键盘收起 → 关闭二级输入框」判定。
    * 注意两层：
    *  ① 系统默认 OFFSET/RESIZE 避让已经把页面挪到键盘上方，这里**不能**再把键盘高度
    *     叠加到 margin，否则双份偏移会把输入条顶出可视区；
-   *  ② 键盘态**不改变**输入框的背景层级：沉浸材质层始终挂载（见 floatingComposer），
-   *     不再像上一版那样「键盘弹起就换实底 / 不挂材质」。
+   *  ② 键盘态**不改变**输入框的背景层级：二级输入框的沉浸材质层随弹层挂载 / 卸载，
+   *     不再像旧版那样「键盘弹起就换实底 / 不挂材质」。
    */
   @StorageProp('keyboardHeight') @Watch('onKeyboardHeightChanged') keyboardHeight: number = 0;
   /**
@@ -457,6 +556,12 @@ export struct VideoPage {
   @State refreshing: boolean = false;
   /** 下拉手势阶段（简介 tab 的下拉刷新）：只给 PullRefreshHeader 换文案用，不参与数据逻辑 */
   @State refreshStatus: RefreshStatus = RefreshStatus.Inactive;
+  /**
+   * Refresh 当前下拉偏移量（vp，0 = 未下拉）：由 Refresh.onOffsetChange 回传，
+   * 传给 PullRefreshHeader 的 dragOffset —— 只有真正产生下拉位移（> 0）时才显示悬浮刷新条，
+   * 避免「刚进入页面 / 回弹归零后」刷新条仍然可见。
+   */
+  @State refreshDragOffset: number = 0;
   @State video: HanimeVideo = emptyHanimeVideo();
   @State fav: boolean = false;
   @State watchLater: boolean = false;
@@ -492,6 +597,21 @@ export struct VideoPage {
   @State commentSortMenuOpen: boolean = false;
   /** 「回复」二级面板：打开时持有那条主评论（null = 关闭） */
   @State replyPanelComment: VideoComment | null = null;
+  /**
+   * 「回复」底部面板当前纵向位移（vp，0 = 完全展开）：挂在面板外层容器上做滑入 / 滑出，
+   * 与 ReplyPanel 内部的拖拽位移叠加（拖拽关闭时面板自己先滑出，父页面直接卸载）。
+   */
+  @State replySheetOffset: number = 0;
+  /** 「回复」面板遮罩不透明度（0~1，与滑入 / 滑出同步；拖拽关闭时由父页面快速淡出） */
+  @State replySheetScrim: number = 0;
+  /**
+   * 评论 Tab 内容区实际高度（vp）：commentTab() 根 Stack 的 onAreaChange 实测回传。
+   * 「评论详情」面板挂在评论 Tab 的 Stack 里（遮罩 / sheet 的坐标原点 = 评论内容区），
+   * 尺寸与滑出位移全部按它计算，不再依赖整窗高度；竖屏转横屏分栏、播放器展开 / 折叠、
+   * 键盘避让模式变化都会让这个高度自动跟上。
+   * 0 = 还没测量到（面板首次挂载那一帧），此时用 replyAreaHeight() 的兜底值。
+   */
+  @State commentAreaHeight: number = 0;
   /** 当前 Tab：0 = 简介，1 = 评论，2 = 相关推荐 */
   @State contentTab: number = 0;
   /** 视频画幅（宽 / 高），由 InlinePlayer 的 videoSizeChange 回调更新 */
@@ -531,10 +651,27 @@ export struct VideoPage {
   @State dividerDragging: boolean = false;
   /** 分隔条拖拽起始比例（用相对位移累加，避免累计误差 / 跳变） */
   private dividerDragStartRatio: number = SPLIT_DEFAULT_RATIO;
-  /** 评论 tab：当前回复目标名（CommentSection 回传，悬浮输入框显示「回复 @xxx」） */
+  /** 评论 tab：当前回复目标名（CommentSection 回传，一级触发条显示「回复 @xxx」） */
   @State panelReplyName: string = '';
-  /** 评论 tab：评论发送中（禁用悬浮输入框的发送按钮） */
+  /** 评论 tab：评论发送中（禁用二级输入框的发送按钮 / 显示「发布中」） */
   @State panelSending: boolean = false;
+  /**
+   * 二级评论输入框当前实际高度（vp，两行编辑区 52 + 工具栏 48 = 100）：
+   * CommentInputBar 通过 onHeightChange 回传，材质底板 / 评论列表底部留白都读它。
+   */
+  @State composerSurfaceHeight: number = COMPOSER_SECONDARY_HEIGHT;
+  /**
+   * 二级评论输入框是否已挂载（PuraPily commentSheetVisible 的对应物）：
+   * 点一级触发条 → true（从底部滑入、位于输入法上方，同时隐藏一级触发条避免双重入口）；
+   * 键盘收起 / 发送成功 / 点遮罩 → false（收起动画结束后卸载）。
+   */
+  @State composerOpen: boolean = false;
+  /** 二级输入框是否正在播放收起动画（防重复关闭；动画结束后才真正卸载） */
+  @State composerClosing: boolean = false;
+  /** 二级输入框遮罩不透明度（0~1，与滑入 / 滑出同步） */
+  @State composerScrim: number = 0;
+  /** 二级输入框当前纵向位移（vp，0 = 展开位；收起时向下滑出评论内容区） */
+  @State composerSlide: number = 0;
   /**
    * 相关推荐列表（本页快照，已按 videoCode 去重）：详情接口返回时由 applyRelatedFromVideo 直接落地，
    * 不依赖相关 tab 是否可见 / 是否滚动到底部；**一次性渲染全部条目**，
@@ -555,6 +692,12 @@ export struct VideoPage {
   @State authorWorksLoading: boolean = false;
   @State authorWorksFailed: boolean = false;
   @State authorWorks: HanimeInfo[] = [];
+  /**
+   * 「系列视频」二级面板（简介 tab 系列区块标题行右侧「全部 N ›」打开）：
+   *  - 只有开合状态：内容直接取详情接口已经返回的 playlistVideos()，不发请求 → 没有 loading / failed；
+   *  - 与作者作品 / 回复面板共用同一个 AppStorage['videoPanelOpen'] 返回键信号，见 onExitVideoPanelTick。
+   */
+  @State seriesPanelOpen: boolean = false;
   /** 动作区按钮弹簧缩放（选中时 1 → 1.18 → 1） */
   @State favScale: number = 1;
   @State likeScale: number = 1;
@@ -563,6 +706,8 @@ export struct VideoPage {
   /** 稍后再看是否正在写站点 / 本地（防连点） */
   @State laterBusy: boolean = false;
   private disposed: boolean = false;
+  /** CSRF token 静默同步是否在途（回到前台 / 写操作前兜底时避免重复请求） */
+  private csrfSyncing: boolean = false;
   /**
    * 主窗口缓存：aboutToAppear 预取，退出全屏 / 页面销毁时直接复用。
    * aboutToDisappear 阶段 this.getUIContext() 可能已经不可用，现场再取窗口会失败导致
@@ -596,6 +741,11 @@ export struct VideoPage {
   /** 评论列表句柄：发评论 / 取消回复（复用 CommentSection 内部逻辑） */
   private commentHandle: CommentPanelHandle = new CommentPanelHandle();
   /**
+   * 悬浮评论编辑区控制器：CommentSection 确认「评论 / 回复发送成功」后才由本页调用
+   * clearDraft() 清空草稿（失败保留内容可重试，对齐 PuraPily onSend 返回 true 才 clearAll）。
+   */
+  private composerCtrl: CommentComposerCtrl = new CommentComposerCtrl();
+  /**
    * 悬浮评论输入框的系统沉浸材质当前是否可渲染（与 GlassCapsule 内部的 materialReady
    * 守卫同一条件：Material.usable()）。
    * 只在 aboutToAppear 算一次 —— 可用性由系统能力 / 应用级材质状态决定，页面生命周期内不变。
@@ -611,12 +761,46 @@ export struct VideoPage {
   /** 评论输入框当前是否持有焦点（键盘高度变化时用于补切手动避让） */
   private composerFocused: boolean = false;
   /**
-   * 键盘高度数据是否可用（EntryAbility 的 keyboardHeightChange 监听是否注册成功）。
-   * 不可用时没有可依赖的 keyboardHeight，不能切 NONE（否则输入条无法上抬），保持系统避让。
+   * 键盘高度数据是否可用（**任一来源**能拿到键盘高度即为 true）：
+   *  - EntryAbility / 本页的 keyboardHeightChange 监听注册成功；
+   *  - 或 TYPE_KEYBOARD 回避区轮询可用（监听注册失败时的兜底，见 startKeyboardPoll）。
+   * 都不可用时没有可依赖的 keyboardHeight，不能切 NONE（否则输入条无法上抬），保持系统避让。
    */
   private keyboardHeightAvailable: boolean = false;
   /** 本页自己注册的键盘监听窗口（EntryAbility 那条监听注册失败时兜底） */
   private keyboardWin: window.Window | null = null;
+  /**
+   * 本页注册到窗口上的 keyboardHeightChange 回调引用：注销时必须带上它，
+   * 否则 `off('keyboardHeightChange')` 会把 EntryAbility 注册的同名监听一起摘掉
+   * （之后全局再也收不到键盘高度变化，手动避让就再也起不来）。
+   */
+  private keyboardHeightCallback: Callback<number> | null = null;
+  /** TYPE_KEYBOARD 回避区轮询定时器 id（单一 id：每次启动先清再设，避免重复定时器抖动） */
+  private keyboardPollTimerId: number = -1;
+  /** 本轮轮询是否读到过键盘弹起（>0 之后读到 0 才停止轮询，防止启动瞬间读到 0 就停） */
+  private keyboardPollSawHeight: boolean = false;
+  /** 轮询连续拿不到主窗口的次数（超过上限停止） */
+  private keyboardPollNullWindowTicks: number = 0;
+  /** 轮询累计次数（超过上限停止，防止键盘始终不弹起时空转） */
+  private keyboardPollTicks: number = 0;
+  /** 回避区轮询 API 是否可用（getWindowAvoidAreaIgnoringVisibility 探测结果；不可用时禁用兜底） */
+  private keyboardPollSupported: boolean = false;
+  /** 「回复」面板滑入动画的延时定时器 id（挂载后等一帧再动画） */
+  private replySheetOpenTimer: number = -1;
+  /** 「回复」面板滑出动画结束后卸载的定时器 id */
+  private replySheetCloseTimer: number = -1;
+  /** 「回复」面板是否正在播放滑出 / 拖拽关闭动画（防重复关闭） */
+  private replySheetClosing: boolean = false;
+  /** 二级评论输入框滑入动画的延时定时器 id（挂载后等一帧再动画） */
+  private composerOpenTimer: number = -1;
+  /** 二级评论输入框收起动画结束后卸载的定时器 id */
+  private composerCloseTimer: number = -1;
+  /**
+   * 本次打开二级输入框期间是否真的见到键盘弹起（keyboardHeight > 0）：
+   * 见到后再回到 0 才判定为「用户收起输入法」→ 关闭二级输入框回到一级触发条。
+   * 打开瞬间 keyboardHeight 本来就是 0（autoFocus 还没拉起键盘），不能用它直接判关闭。
+   */
+  private composerKeyboardSeen: boolean = false;
   /**
    * 视频页当前是否可见：进入本页时把状态栏图标固定白色（播放器上方是黑底），
    * 被网页等二级页完全覆盖时恢复主题默认色，回到本页再切回白色。
@@ -633,6 +817,12 @@ export struct VideoPage {
    * 折叠必然伴随暂停（见 pauseForPlayerCollapse），所以只在折叠时取一次即可。
    */
   @State collapsedProgressRatio: number = -1;
+  /**
+   * 折叠隐藏播放器时的「已缓冲终点」快照（0~1；-1 = 还没折叠过 / 时长未知）。
+   * 与 collapsedProgressRatio 同一时刻取，进度条据此画「轨道 + 灰段 + 已播放段」三层，
+   * 比例与 InlinePlayer 主进度条完全一致（同一个 bufferedEndRatio() 实现）。
+   */
+  @State collapsedBufferedRatio: number = -1;
 
   aboutToAppear(): void {
     // 首帧横屏布局：build 之前先把 viewportWidth/Height 填好（见 initViewport）。
@@ -654,24 +844,43 @@ export struct VideoPage {
     // 键盘高度由 EntryAbility 注册监听后写入 AppStorage；这里再自备一份监听：
     // EntryAbility 那条注册可能在某些窗口/设备上失败，届时 AppStorage 里没有 keyboardHeight 键，
     // 「手动避让」永远不会启用 —— 表现就是输入法弹起后评论输入条不动、被键盘盖住。
+    // 本页注册也失败时不再放弃：改走 TYPE_KEYBOARD 回避区轮询兜底（见 startKeyboardPoll / pollKeyboardHeightOnce）。
     this.ensureKeyboardListener();
     // 播放器上方（y = statusBarHeight）的状态栏区域是纯黑底：图标固定白色
     this.applyStatusBarContentColor('#FFFFFF');
-    // 评论悬浮输入框 / 悬浮刷新钮常驻最终态（无 opacity / translate 入场，也不在任何内容过渡层里），
-    // 因此点击 / 滑动切到评论 tab 时它们不会闪一下。
-    this.reload(true);
+    // 评论一级触发条（含排序 / 回顶按钮）常驻最终态（无 opacity / translate 入场，也不在任何内容过渡层里），
+    // 因此点击 / 滑动切到评论 tab 时它们不会闪一下。二级输入框只在点击触发条后临时挂载。
+    // 详情加载完成后再兜底同步一次 CSRF token（见 syncCsrfTokenIfNeeded）：进入本页时 video 还是
+    // 空对象，若此时抢先同步会与 reload 的详情请求重复；等详情返回后仍有 token 缺失才静默补拉。
+    this.reload(true).then((): void => {
+      this.syncCsrfTokenIfNeeded();
+    }).catch((): void => {
+      // reload 内部已处理错误提示（登录失效 / 网络失败），这里只兜底 token 同步
+    });
   }
 
   aboutToDisappear(): void {
     this.disposed = true;
+    // 先停轮询，再注销监听：定时器回调里会读窗口回避区，窗口销毁后没有必要再跑
+    this.stopKeyboardPoll();
     if (this.keyboardWin !== null) {
       try {
-        this.keyboardWin.off('keyboardHeightChange');
+        // 必须带上本页的回调引用再注销：不带 callback 的 off 会把 EntryAbility 注册的
+        // 同名监听一起摘掉，之后整个应用都收不到 keyboardHeightChange（其它页面输入框同样被键盘盖住）
+        const keyboardCallback: Callback<number> | null = this.keyboardHeightCallback;
+        if (keyboardCallback !== null) {
+          this.keyboardWin.off('keyboardHeightChange', keyboardCallback);
+        }
       } catch (e) {
         // 注销失败不影响页面销毁
       }
       this.keyboardWin = null;
+      this.keyboardHeightCallback = null;
     }
+    // 面板开合 / 拖拽关闭的定时器都要清掉，避免页面销毁后再回调改状态
+    this.clearReplySheetTimers();
+    // 二级评论输入框的滑入 / 收起定时器同理：页面销毁后不再改状态
+    this.clearComposerTimers();
     // 页面销毁时清掉「面板开着」的跨页标记：否则返回手势会被一个已经不存在的面板一直吃掉
     AppStorage.setOrCreate<boolean>('videoPanelOpen', false);
     const pageCount: number = AppStorage.get<number>('videoPageCount') ?? 0;
@@ -704,87 +913,316 @@ export struct VideoPage {
   }
 
   // ---------------------------------------------------------------------------
-  // 键盘避让：评论输入框聚焦期间手动避让（NONE + keyboardHeight），失焦恢复系统 OFFSET
+  // 键盘避让：评论输入框 / 回复面板聚焦期间手动避让（NONE + keyboardHeight），失焦恢复系统 OFFSET
+  //
+  // 为什么不能只依赖系统 OFFSET：部分设备 / 窗口（setWindowLayoutFullScreen(true)）上系统避让
+  // 只把页面挪到「光标可见」，底部悬浮输入条仍会被输入法压住。因此本页自己算：
+  //  - 键盘高度来源：① 窗口 keyboardHeightChange 监听（本页 + EntryAbility）；② 本页监听注册失败时，
+  //    轮询 `getWindowAvoidAreaIgnoringVisibility(TYPE_KEYBOARD).bottomRect.height`（API 26 d.ts 已确认，
+  //    API 22+ 可用；px → vp）兜底，每 120ms 一次，读到 0（键盘收起）后停止；
+  //    运行时该 API 不可用时退回 `getWindowAvoidArea(TYPE_KEYBOARD)`；两者都不可用则保持系统 OFFSET；
+  //  - 避让模式：聚焦 / 打开回复面板时切 `KeyboardAvoidMode.NONE`（失败重试一次）；
+  //    setKeyboardAvoidMode 完全不可用时退回系统 OFFSET —— composerBottomMargin 退化成
+  //    navBarHeight + 4 的兜底，由系统负责上抬，不做双份偏移；
+  //  - 输入条位置：NONE 生效且 keyboardHeight > 0 时 composerBottomMargin = keyboardHeight + 12；
+  //    回复面板则把 keyboardHeight 传给 ReplyPanel 整体上抬，并按「评论内容区高 - 键盘高」收紧高度。
   // ---------------------------------------------------------------------------
 
   /**
-   * 切换窗口键盘避让模式。
-   *  - true：`KeyboardAvoidMode.NONE`（系统不挪页面，由 composerBottomMargin 手动上抬输入条）；
-   *  - false：`KeyboardAvoidMode.OFFSET`（HarmonyOS 主窗口默认避让方式，其他页面输入框照常避让）。
-   * 该设置是窗口级 / UIContext 级，用 try/catch 包裹，接口不可用时退回系统默认避让。
-   */
-  /**
    * 自备键盘高度监听：在宿主窗口上注册 keyboardHeightChange，把高度写进 AppStorage
    * （与 EntryAbility 用同一个键，@StorageProp 的 Watch 照常触发）。
-   * 重复调用安全；页面销毁时在 aboutToDisappear 里注销。
+   * 注册失败不放弃：探测 / 启用 TYPE_KEYBOARD 回避区轮询兜底（见 startKeyboardPoll）。
+   * 重复调用安全；页面销毁时在 aboutToDisappear 里**带回调引用**注销
+   * （不带 callback 的 off 会把 EntryAbility 注册的同名监听一起摘掉）。
    */
   private async ensureKeyboardListener(): Promise<void> {
     const hostWindow: window.Window | null = await this.fetchHostWindow();
-    if (hostWindow === null || this.disposed) {
-      // 拿不到窗口也要把「可用」标出来：此时交给系统 OFFSET 避让（不会更糟）
+    if (this.disposed) {
+      return;
+    }
+    if (hostWindow === null) {
+      // 拿不到窗口：轮询也起不来，保持系统 OFFSET；EntryAbility 已写过 keyboardHeight 时仍算可用
       this.keyboardHeightAvailable = AppStorage.has('keyboardHeight');
       return;
     }
     if (this.keyboardWin === hostWindow) {
       this.keyboardHeightAvailable = true;
+      this.stopKeyboardPoll();
       return;
     }
+    const callback: Callback<number> = (height: number): void => {
+      this.applyKeyboardHeight(px2vp(height));
+    };
     try {
-      hostWindow.on('keyboardHeightChange', (height: number) => {
-        AppStorage.setOrCreate<number>('keyboardHeight', px2vp(height));
-      });
+      hostWindow.on('keyboardHeightChange', callback);
+      this.keyboardHeightCallback = callback;
       this.keyboardWin = hostWindow;
       this.keyboardHeightAvailable = true;
+      // 监听能用了就不需要轮询兜底（事件驱动更及时）
+      this.stopKeyboardPoll();
       if (!AppStorage.has('keyboardHeight')) {
         AppStorage.setOrCreate<number>('keyboardHeight', 0);
       }
     } catch (e) {
-      this.keyboardHeightAvailable = AppStorage.has('keyboardHeight');
+      // 注册失败：不直接放弃，改为探测 TYPE_KEYBOARD 回避区轮询；拿到高度后照样能手动避让
+      this.keyboardWin = null;
+      this.keyboardHeightCallback = null;
+      this.keyboardPollSupported = this.probeKeyboardPollSupport(hostWindow);
+      this.keyboardHeightAvailable = this.keyboardPollSupported || AppStorage.has('keyboardHeight');
+      // 注册是异步完成的：若用户在这之前已经聚焦输入框 / 打开回复面板，这里补启一次轮询
+      // （startKeyboardPoll 在 cachedHostWindow 还没就绪时启动不了，这里是它唯一的补救点）
+      if (this.composerFocused || this.replyPanelComment !== null) {
+        this.startKeyboardPoll();
+      }
     }
   }
 
+  /**
+   * 探测键盘回避区轮询在当前运行时是否可用（两种 API 任一可用即算可用）：
+   * API 26 d.ts 里 `getWindowAvoidAreaIgnoringVisibility(TYPE_KEYBOARD)` 有声明，但低版本系统 /
+   * 个别设备运行时可能抛 801（能力不支持），此时退回 API 7 就有的 `getWindowAvoidArea`（键盘可见时有值）。
+   * 只探测「调用不抛异常」，不要求当前键盘高度 > 0（键盘收起时本来就是 0）。
+   */
+  private probeKeyboardPollSupport(hostWindow: window.Window): boolean {
+    try {
+      const area: window.AvoidArea = hostWindow.getWindowAvoidAreaIgnoringVisibility(
+        window.AvoidAreaType.TYPE_KEYBOARD);
+      // 读一次 bottomRect.height 证明运行时字段存在（收起时为 0）
+      return area.bottomRect.height >= 0;
+    } catch (e) {
+      // 忽略：继续用下面的老 API 探测
+    }
+    try {
+      hostWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_KEYBOARD);
+      return true;
+    } catch (e2) {
+      return false;
+    }
+  }
+
+  /**
+   * 键盘高度统一落地：与 AppStorage 现值相同则不重复 setOrCreate
+   * （避免 @StorageProp 的 Watch 抖动 / 无意义重绘），变化时才写。
+   */
+  private applyKeyboardHeight(heightVp: number): void {
+    if (this.disposed) {
+      return;
+    }
+    const current: number | undefined = AppStorage.get<number>('keyboardHeight');
+    if (current !== undefined && Math.abs(current - heightVp) < 0.5) {
+      return;
+    }
+    AppStorage.setOrCreate<number>('keyboardHeight', heightVp);
+  }
+
+  /**
+   * 启动键盘高度轮询兜底（监听注册失败 / 尚未注册完成时使用）：
+   * 单一 timer id，先清再设，避免重复监听 / 重复轮询导致的抖动。
+   * 监听已经注册成功时直接返回（事件驱动够用）。
+   */
+  private startKeyboardPoll(): void {
+    this.stopKeyboardPoll();
+    if (this.disposed || this.keyboardWin !== null) {
+      return;
+    }
+    // 监听不可用时先确认回避区轮询确实可用（两种 API 任一可用），否则轮询没有意义，保持系统 OFFSET
+    if (!this.keyboardPollSupported) {
+      const hostWindow: window.Window | null = this.cachedHostWindow;
+      if (hostWindow !== null) {
+        this.keyboardPollSupported = this.probeKeyboardPollSupport(hostWindow);
+      }
+      if (!this.keyboardPollSupported) {
+        return;
+      }
+    }
+    this.keyboardPollSawHeight = false;
+    this.keyboardPollNullWindowTicks = 0;
+    this.keyboardPollTicks = 0;
+    this.keyboardPollTimerId = setInterval(() => {
+      this.pollKeyboardHeightOnce();
+    }, KEYBOARD_POLL_INTERVAL_MS);
+    // 立即先取一次：键盘已经弹起时不必再等一个周期的空窗
+    this.pollKeyboardHeightOnce();
+  }
+
+  /** 停止轮询（单一 timer id；页面销毁 / 失焦 / 面板关闭 / 键盘收起都走这里） */
+  private stopKeyboardPoll(): void {
+    if (this.keyboardPollTimerId !== -1) {
+      clearInterval(this.keyboardPollTimerId);
+      this.keyboardPollTimerId = -1;
+    }
+    this.keyboardPollSawHeight = false;
+    this.keyboardPollNullWindowTicks = 0;
+    this.keyboardPollTicks = 0;
+  }
+
+  /**
+   * 失焦时的轮询收敛策略：键盘高度还 > 0（输入法正在收起）时继续轮询，直到读到 0 再停 ——
+   * 否则会停在「最后一次高度 > 0」，输入条 / 回复面板一直悬在半空。
+   * 键盘本来就没弹起（高度 0）时立即停。
+   */
+  private stopKeyboardPollWhenIdle(): void {
+    if (this.keyboardHeight > 0.5) {
+      return;
+    }
+    this.stopKeyboardPoll();
+  }
+
+  /**
+   * 轮询一次键盘回避区（同步 API）：
+   *  - 优先 `getWindowAvoidAreaIgnoringVisibility`（键盘不可见时也能拿到算好的回避区）；
+   *  - 运行时不可用（低版本 / 异常）退回 `getWindowAvoidArea`（键盘可见时有值）；
+   *  - 两者都抛异常则停止轮询，保持系统 OFFSET；
+   *  - px → vp 后写 AppStorage；读到 0 且之前读到过弹起（即键盘收起）时停止轮询。
+   */
+  private pollKeyboardHeightOnce(): void {
+    if (this.disposed) {
+      this.stopKeyboardPoll();
+      return;
+    }
+    this.keyboardPollTicks = this.keyboardPollTicks + 1;
+    if (this.keyboardPollTicks > KEYBOARD_POLL_MAX_TICKS) {
+      this.stopKeyboardPoll();
+      return;
+    }
+    const hostWindow: window.Window | null = this.cachedHostWindow;
+    if (hostWindow === null) {
+      this.keyboardPollNullWindowTicks = this.keyboardPollNullWindowTicks + 1;
+      if (this.keyboardPollNullWindowTicks > KEYBOARD_POLL_MAX_NULL_WINDOW_TICKS) {
+        this.stopKeyboardPoll();
+        return;
+      }
+      // 窗口还没缓存好：补一次异步取窗口，下一轮就能读到
+      this.prefetchHostWindow();
+      return;
+    }
+    let heightPx: number = 0;
+    try {
+      const area: window.AvoidArea = hostWindow.getWindowAvoidAreaIgnoringVisibility(
+        window.AvoidAreaType.TYPE_KEYBOARD);
+      heightPx = area.bottomRect.height;
+      this.keyboardHeightAvailable = true;
+      this.keyboardPollSupported = true;
+    } catch (e) {
+      try {
+        const area: window.AvoidArea = hostWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_KEYBOARD);
+        heightPx = area.bottomRect.height;
+        this.keyboardHeightAvailable = true;
+      } catch (e2) {
+        // 两种 API 都不可用：放弃兜底，保持系统 OFFSET 避让（见 setKeyboardAvoidManual 注释）
+        this.stopKeyboardPoll();
+        return;
+      }
+    }
+    const heightVp: number = heightPx > 0 ? px2vp(heightPx) : 0;
+    this.applyKeyboardHeight(heightVp);
+    if (heightVp > 0.5) {
+      this.keyboardPollSawHeight = true;
+      return;
+    }
+    if (this.keyboardPollSawHeight) {
+      // 键盘已收起：停止轮询（再次聚焦 / 打开面板时重新启动）
+      this.stopKeyboardPoll();
+    }
+  }
+
+  /**
+   * 切换窗口键盘避让模式。
+   *  - true：`KeyboardAvoidMode.NONE`（系统不挪页面，由 composerBottomMargin / ReplyPanel 手动上抬）；
+   *  - false：`KeyboardAvoidMode.OFFSET`（HarmonyOS 主窗口默认避让方式，其他页面输入框照常避让）。
+   * 只要任一键盘高度来源可用（监听或轮询）就允许切 NONE；setKeyboardAvoidMode 失败重试一次，
+   * 两次都失败说明能力完全不可用 → 退回系统 OFFSET（keyboardManualMode 置 false，
+   * composerBottomMargin 用 navBarHeight + 4 兜底，由系统避让负责上抬，避免双份偏移）。
+   */
   setKeyboardAvoidManual(manual: boolean): void {
     if (manual === this.keyboardManualMode) {
       return;
     }
-    // 没有可用的键盘高度数据时不能切 NONE：否则输入条无法按键盘高度上抬，反而会被键盘完全盖住
+    // 没有任何可用键盘高度来源时不能切 NONE：否则输入条无法按键盘高度上抬，反而被键盘整个盖住
     if (manual && !this.keyboardHeightAvailable) {
       return;
     }
-    try {
-      this.getUIContext().setKeyboardAvoidMode(
-        manual ? KeyboardAvoidMode.NONE : KeyboardAvoidMode.OFFSET);
+    if (this.applyKeyboardAvoidMode(manual ? KeyboardAvoidMode.NONE : KeyboardAvoidMode.OFFSET)) {
       this.keyboardManualMode = manual;
+      return;
+    }
+    // 完全不可用：退回系统默认避让（不记录 manual，composerBottomMargin 走小间距兜底）
+    this.keyboardManualMode = false;
+  }
+
+  /** 应用避让模式；失败立即重试一次（偶发的 UIContext 未就绪 / 时序问题），两次都失败返回 false */
+  private applyKeyboardAvoidMode(mode: KeyboardAvoidMode): boolean {
+    try {
+      this.getUIContext().setKeyboardAvoidMode(mode);
+      return true;
     } catch (e) {
-      // 低版本 / 能力不支持时保持系统默认避让
+      try {
+        this.getUIContext().setKeyboardAvoidMode(mode);
+        return true;
+      } catch (e2) {
+        return false;
+      }
     }
   }
 
-  /** 评论输入框焦点变化：聚焦时切手动避让，失焦恢复系统避让 */
+  /**
+   * 评论输入框焦点变化：聚焦时切手动避让 + 启动键盘高度轮询兜底；
+   * 失焦时恢复系统避让（回复面板打开期间不恢复：面板自己按 keyboardHeight 上抬，见 openReplyPanel）。
+   */
   onComposerFocusChange(focused: boolean): void {
     if (this.disposed) {
       return;
     }
     this.composerFocused = focused;
-    this.setKeyboardAvoidManual(focused);
+    if (focused) {
+      // 先启轮询（顺带探测 / 立即读一次回避区，把 keyboardHeightAvailable 标出来），
+      // 再切 NONE —— 顺序反过来时首次聚焦可能因「还不知道能不能拿到高度」而切不过去。
+      this.startKeyboardPoll();
+      this.setKeyboardAvoidManual(true);
+      return;
+    }
+    if (this.replyPanelComment !== null) {
+      // 面板期间的焦点归还（打开面板时先 clearFocus 再挂面板）不能把手动避让改回 OFFSET，
+      // 否则输入法弹起时系统先挪页面、面板再按键盘高度偏移，双份偏移把输入条顶出可视区。
+      this.stopKeyboardPollWhenIdle();
+      return;
+    }
+    this.setKeyboardAvoidManual(false);
+    this.stopKeyboardPollWhenIdle();
   }
 
   /**
    * 键盘高度变化：
-   *  - 键盘弹起时若评论输入框仍持有焦点（失焦回调未触发 / 焦点一直在输入框上），补切手动避让；
-   *  - 键盘完全收起时兜底恢复系统避让模式。
+   *  - 键盘弹起时若评论输入框仍持有焦点或回复面板开着（失焦回调未触发 / 焦点一直在输入框上），补切手动避让；
+   *  - 键盘完全收起时：二级评论输入框跟着关闭（回到一级触发条），并兜底恢复系统避让模式。
    * 输入框失焦回调在个别场景（切换 Tab / 页面被覆盖）可能不触发，
    * 这里用键盘高度再兜一层，避免 NONE 模式遗留给后续页面。
    */
   onKeyboardHeightChanged(): void {
-    if (this.keyboardHeight <= 0) {
-      if (this.keyboardManualMode) {
-        this.setKeyboardAvoidManual(false);
+    if (this.keyboardHeight > 0) {
+      // 二级输入框打开期间见到键盘弹起：记下来，之后键盘归零才能判定「用户收起了输入法」
+      if (this.composerOpen) {
+        this.composerKeyboardSeen = true;
+      }
+      if (!this.keyboardManualMode && (this.composerFocused || this.replyPanelComment !== null)) {
+        this.setKeyboardAvoidManual(true);
       }
       return;
     }
-    if (this.composerFocused && !this.keyboardManualMode) {
-      this.setKeyboardAvoidManual(true);
+    // 键盘完全收起：二级输入框跟着关闭，回到一级触发条。
+    // 发送成功 / 点遮罩主动关闭时会先置 composerClosing，这里不再重复触发；
+    // 发送中（panelSending）不关：提交在途时输入框被禁用可能瞬时收掉键盘，此时应保持弹层等结果，
+    // 失败才能把草稿留在眼前直接重试。
+    if (this.composerOpen && this.composerKeyboardSeen && !this.composerClosing && !this.panelSending) {
+      this.closeSecondaryComposer();
+    }
+    // 回复面板开着时保持 NONE：面板的抬升只认 keyboardHeight，键盘收起 / 再弹起期间
+    // 不来回切避让模式，避免「系统挪一帧 + 面板再偏移」的抖动。面板关闭时统一恢复（见 finishReplyPanelClose）。
+    if (this.replyPanelComment !== null) {
+      return;
+    }
+    if (this.keyboardManualMode) {
+      this.setKeyboardAvoidManual(false);
     }
   }
 
@@ -811,9 +1249,21 @@ export struct VideoPage {
       return;
     }
     this.contentTab = index;
-    // 离开评论 Tab 时恢复系统键盘避让，避免 NONE 模式在非评论页残留
-    if (index !== 1) {
+    // 回复面板只属于评论 Tab（挂载在评论 Tab 的 Stack 内）：点击 / 左右滑动离开评论 Tab 时先关掉它，
+    // 否则面板会随 Tab 内容一起隐藏却仍处于「打开」状态（遮罩不在眼前、系统返回键却先被它吃掉）。
+    if (index !== 1 && this.replyPanelComment !== null) {
+      this.closeReplyPanel();
+    }
+    // 二级评论输入框同理：离开评论 Tab 立即收起（点击 / 滑走都会触发），避免键盘与弹层留在别的 Tab 上
+    if (index !== 1 && this.composerOpen) {
+      this.closeSecondaryComposer();
+    }
+    // 离开评论 Tab 时恢复系统键盘避让，避免 NONE 模式在非评论页残留（回复面板已在上一步触发关闭，
+    // 其 finishReplyPanelClose 会再统一恢复一次；这里覆盖没有面板的普通切 Tab）。
+    if (index !== 1 && this.replyPanelComment === null) {
+      this.composerFocused = false;
       this.setKeyboardAvoidManual(false);
+      this.stopKeyboardPoll();
     }
   }
 
@@ -996,42 +1446,311 @@ export struct VideoPage {
       return;
     }
     this.authorWorksPanelOpen = false;
-    // 回复面板可能还开着：只有两个浮层都关了才清返回信号
-    if (this.replyPanelComment === null) {
+    // 回复面板 / 系列面板可能还开着：只有所有浮层都关了才清返回信号
+    if (this.replyPanelComment === null && !this.seriesPanelOpen) {
+      AppStorage.setOrCreate<boolean>('videoPanelOpen', false);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 系列视频「全部」二级面板：简介 tab 系列区块标题行「全部 N ›」→ 与作者作品面板同款
+  // ---------------------------------------------------------------------------
+
+  /**
+   * 打开系列视频二级面板（系列区块标题行右侧「全部 N ›」按钮）：
+   *  - 先收起当前输入焦点（评论输入框在输入时键盘落下，面板不会被输入法压住）；
+   *  - 数据来自详情接口已经返回的 playlistVideos()，**不发网络请求**，所以没有加载 / 失败态；
+   *  - 空列表直接不打开（标题行「全部」按钮本身也只在 length > 0 时渲染）；
+   *  - 与作者作品 / 回复面板共用 AppStorage['videoPanelOpen']：系统返回先关面板、不误退页面。
+   */
+  openSeriesPanel(): void {
+    if (this.seriesPanelOpen) {
+      return;
+    }
+    if (this.playlistVideos().length === 0) {
+      return;
+    }
+    this.dismissComposerFocus();
+    this.seriesPanelOpen = true;
+    // 告诉 Index：详情页上有浮层打开了，系统返回先交给本页处理（与作者作品面板同一信号）
+    AppStorage.setOrCreate<boolean>('videoPanelOpen', true);
+  }
+
+  /** 关闭系列视频二级面板（点遮罩 / 关闭圆钮 / 选中卡片都会走这里；淡出动画由 transition 负责） */
+  closeSeriesPanel(): void {
+    if (!this.seriesPanelOpen) {
+      return;
+    }
+    this.seriesPanelOpen = false;
+    // 作者作品 / 回复面板可能还开着：只有所有浮层都关了才清返回信号
+    if (this.replyPanelComment === null && !this.authorWorksPanelOpen) {
       AppStorage.setOrCreate<boolean>('videoPanelOpen', false);
     }
   }
 
   /**
-   * 打开「回复」二级面板。
+   * 面板内点一张卡：先关面板再跳转，与作者作品面板 / 相关推荐一致（先暂停落盘再进另一个详情页）。
+   * openOtherVideo 自身会忽略「就是当前正在播放的 videoCode」，因此点当前这条只会关面板、不会重新加载。
+   */
+  private openSeriesVideo(code: string): void {
+    this.closeSeriesPanel();
+    this.openOtherVideo(code);
+  }
+
+  /** 系列面板网格列数：竖屏固定 2 列、横屏固定 4 列（与作者作品面板同一口径，旋转后即时重排） */
+  seriesPanelColumns(): number {
+    return this.viewportWidth > this.viewportHeight ? 4 : 2;
+  }
+
+  /** Grid 的 columnsTemplate 字符串（显式拼串，ArkTS 里不用动态属性访问） */
+  seriesGridTemplate(): string {
+    const columns: number = this.seriesPanelColumns();
+    let template: string = '1fr';
+    for (let i: number = 1; i < columns; i++) {
+      template = template + ' 1fr';
+    }
+    return template;
+  }
+
+  /**
+   * 面板宽度：窗口宽 92%、上限 560。
+   * 横屏分栏时遮罩仍覆盖整窗、面板居中（与作者作品面板一致），网格宽度由「面板宽 - 左右内边距」推出，
+   * 不跟右侧简介栏抢宽度：面板是浮层，不是分栏区域的子节点。
+   */
+  seriesPanelWidth(): number {
+    const viewport: number = this.viewportWidth > 0 ? this.viewportWidth : FALLBACK_VIEWPORT_WIDTH;
+    const width: number = viewport * SERIES_PANEL_WIDTH_RATIO;
+    return width < SERIES_PANEL_MAX_WIDTH ? width : SERIES_PANEL_MAX_WIDTH;
+  }
+
+  /** 面板高度上限：窗口高 78%（拿不到窗口高度时用 720 兜底，避免 0 高面板） */
+  seriesPanelMaxHeight(): number {
+    const viewport: number = this.viewportHeight > 0
+      ? this.viewportHeight
+      : SERIES_PANEL_FALLBACK_HEIGHT;
+    return viewport * SERIES_PANEL_MAX_HEIGHT_RATIO;
+  }
+
+  /** 面板内网格可用宽度：面板宽 - 左右内容内边距（与作者作品面板同一口径） */
+  seriesGridWidth(): number {
+    const available: number = this.seriesPanelWidth() - SERIES_PANEL_PADDING * 2;
+    return available > 0 ? available : 0;
+  }
+
+  /** 网格单卡宽度（VideoCard 在 Grid 里是 100% 列宽，这里只用于估算面板高度） */
+  seriesCardWidth(): number {
+    const columns: number = this.seriesPanelColumns();
+    const available: number = this.seriesGridWidth() - Dimens.gap * (columns - 1);
+    if (!(available > 0)) {
+      return 0;
+    }
+    return available / columns;
+  }
+
+  /**
+   * 网格内容高度：按条目行数算内容高度（卡片高 = 列宽 × 9/16 + VIDEO_CARD_INFO_HEIGHT，与 VideoCard 口径一致）。
+   * 条数来自 playlistVideos()（详情接口已返回，面板打开期间不会变）→ 面板高度稳定、开合不跳。
+   */
+  seriesGridHeight(): number {
+    const count: number = this.playlistVideos().length;
+    if (count === 0) {
+      return 0;
+    }
+    const columns: number = this.seriesPanelColumns();
+    const rows: number = Math.ceil(count / columns);
+    const cardHeight: number = this.seriesCardWidth() * 9 / 16 + VIDEO_CARD_INFO_HEIGHT;
+    return rows * cardHeight + (rows - 1) * Dimens.gap;
+  }
+
+  /** 面板实际高度 = 标题行 + 内容区 + 底部呼吸；内容多时夹到窗口高 78%，超出部分由网格自身竖向滚动 */
+  seriesPanelHeight(): number {
+    const gridHeight: number = this.seriesGridHeight();
+    const contentHeight: number = gridHeight > 0 ? gridHeight : SERIES_PANEL_STATE_HEIGHT;
+    const desired: number = SERIES_PANEL_TITLE_HEIGHT + SERIES_PANEL_BOTTOM + contentHeight;
+    const maxHeight: number = this.seriesPanelMaxHeight();
+    return desired < maxHeight ? desired : maxHeight;
+  }
+
+  /**
+   * 面板材质宿主的重建 key：GlassCapsule 的 `capsuleHeight` 是普通成员变量（父组件重绘不会热更新），
+   * 面板高度随旋转屏幕 / 列表条数变化，直接复用旧实例会被初始高度裁切。把高度 + 条数拼成 key 交给 ForEach：
+   * 任一变化都以新参数重建材质宿主，沉浸材质面板与内容层严格同高（与作者作品面板同一套处理）。
+   */
+  seriesPanelKey(): string {
+    const height: number = Math.round(this.seriesPanelHeight());
+    return height.toString() + '-' + this.playlistVideos().length.toString();
+  }
+
+  /**
+   * 打开「评论详情」底部面板（PuraPily CommentThreadPanel 式，从评论内容区下方滑入 280ms + 遮罩淡入）。
    *
    * 必须同时置 AppStorage['videoPanelOpen']：详情页上的浮层是**页内叠加**，不是路由栈里的页，
    * 系统返回默认会直接 pop 掉整个详情页（回到主界面）。置位后 Index 的 onBackPressed
    * 会把返回交给本页（自增 exitVideoPanel），这里再关面板，形成「返回 = 关面板」的正确层级。
+   *
+   * 键盘：面板自带输入条，自己按传入的 keyboardHeight 整体上抬 + 收紧高度（见 ReplyPanel），
+   * 因此这里**保持手动避让 NONE**（不再像旧实现那样恢复系统 OFFSET）：如果恢复 OFFSET，
+   * 输入法弹起时系统先把页面挪走、面板再按键盘高度偏移，双份偏移会把输入条顶出可视区。
    */
   private openReplyPanel(target: VideoComment): void {
     this.dismissComposerFocus();
+    // 先启轮询（把键盘高度来源 / 可用性准备好），再切 NONE —— 面板的抬升完全依赖 keyboardHeight
+    this.startKeyboardPoll();
+    this.setKeyboardAvoidManual(true);
+    this.clearReplySheetTimers();
+    this.replySheetClosing = false;
     this.replyPanelComment = target;
     AppStorage.setOrCreate<boolean>('videoPanelOpen', true);
+    // 先以「整块在评论内容区下方 + 遮罩全透明」挂载，等一帧再动画到展开位：
+    // 同一帧内挂载 + 动画会被首帧布局吞掉（直接出现在展开位，看不到滑入过程）。
+    this.replySheetOffset = this.replyPanelHiddenOffset();
+    this.replySheetScrim = 0;
+    this.replySheetOpenTimer = setTimeout(() => {
+      this.replySheetOpenTimer = -1;
+      if (this.disposed || this.replyPanelComment === null || this.replySheetClosing) {
+        return;
+      }
+      animateTo({ duration: REPLY_SHEET_OPEN_MS, curve: Curve.Friction }, () => {
+        this.replySheetOffset = 0;
+        this.replySheetScrim = 1;
+      });
+    }, REPLY_SHEET_OPEN_DELAY_MS);
   }
 
-  /** 关闭「回复」二级面板（点遮罩 / 关闭圆钮 / 系统返回都会走这里） */
+  /**
+   * 关闭「回复」底部面板（点遮罩 / 关闭圆钮 / 系统返回都会走这里）：
+   * 向下滑出 + 遮罩淡出 220ms，动画结束后才真正卸载（见 finishReplyPanelClose）。
+   */
   private closeReplyPanel(): void {
+    if (this.replyPanelComment === null || this.replySheetClosing) {
+      return;
+    }
+    this.replySheetClosing = true;
+    this.clearReplySheetTimers();
+    // 面板输入条可能持有焦点：关闭面板时收起键盘，避免键盘留在其它内容上
+    this.dismissComposerFocus();
+    this.stopKeyboardPoll();
+    animateTo({ duration: REPLY_SHEET_CLOSE_MS, curve: Curve.Friction }, () => {
+      this.replySheetOffset = this.replyPanelHiddenOffset();
+      this.replySheetScrim = 0;
+    });
+    this.replySheetCloseTimer = setTimeout(() => {
+      this.replySheetCloseTimer = -1;
+      this.finishReplyPanelClose();
+    }, REPLY_SHEET_CLOSE_MS + 30);
+  }
+
+  /**
+   * 标题行下滑关闭（ReplyPanel 内部已经把面板滑出屏幕）：
+   * 这里只把遮罩快速淡出后直接卸载，不再播第二段滑出动画（否则面板会先跳回展开位再滑出）。
+   */
+  private onReplyPanelSwipeClose(): void {
     if (this.replyPanelComment === null) {
       return;
     }
+    this.replySheetClosing = true;
+    this.clearReplySheetTimers();
+    this.dismissComposerFocus();
+    this.stopKeyboardPoll();
+    animateTo({ duration: 140, curve: Curve.EaseOut }, () => {
+      this.replySheetScrim = 0;
+    });
+    this.replySheetCloseTimer = setTimeout(() => {
+      this.replySheetCloseTimer = -1;
+      this.finishReplyPanelClose();
+    }, 150);
+  }
+
+  /** 面板动画彻底结束：卸载面板节点、复位位移 / 遮罩、恢复输入框的键盘避让策略 */
+  private finishReplyPanelClose(): void {
+    this.clearReplySheetTimers();
     this.replyPanelComment = null;
-    // 只有在没有其它浮层时才清位（作者作品面板与本面板共用同一个返回信号）
-    if (!this.authorWorksPanelOpen) {
+    this.replySheetClosing = false;
+    this.replySheetOffset = 0;
+    this.replySheetScrim = 0;
+    // 只有在没有其它浮层时才清位（作者作品面板 / 系列面板与本面板共用同一个返回信号）
+    if (!this.authorWorksPanelOpen && !this.seriesPanelOpen) {
       AppStorage.setOrCreate<boolean>('videoPanelOpen', false);
+    }
+    this.stopKeyboardPoll();
+    // 面板关闭后恢复输入框焦点策略：此刻评论输入框没有焦点 → 回到系统 OFFSET，
+    // 不把 NONE 留给其它输入框 / 其它页面。
+    this.setKeyboardAvoidManual(false);
+  }
+
+  /** 清掉面板开合 / 拖拽关闭的定时器（单一职责：先清再设，避免重复定时器叠加回调） */
+  private clearReplySheetTimers(): void {
+    if (this.replySheetOpenTimer !== -1) {
+      clearTimeout(this.replySheetOpenTimer);
+      this.replySheetOpenTimer = -1;
+    }
+    if (this.replySheetCloseTimer !== -1) {
+      clearTimeout(this.replySheetCloseTimer);
+      this.replySheetCloseTimer = -1;
     }
   }
 
-  /** Index 收到系统返回、判定「面板开着」时自增 tick，这里关掉最上层的那个面板 */
+  /**
+   * 面板输入条焦点变化：聚焦时确保手动避让 NONE 并启动键盘高度轮询（键盘弹起后面板按
+   * keyboardHeight 上抬）；失焦时让轮询在读到 0 后自然停止（面板仍开着时保持 NONE）。
+   */
+  private onReplyPanelInputFocusChange(focused: boolean): void {
+    if (this.disposed) {
+      return;
+    }
+    if (focused) {
+      this.composerFocused = false;
+      this.startKeyboardPoll();
+      this.setKeyboardAvoidManual(true);
+      return;
+    }
+    this.stopKeyboardPollWhenIdle();
+  }
+
+  /**
+   * 面板完全隐藏时的纵向位移（vp）：自身高度 + 键盘高度 + 余量。
+   *  - 面板外层容器底部有 keyboardHeight 的 margin，位移必须把这个 margin 一起补掉才能整块移出评论内容区；
+   *  - 关闭动画期间键盘收起（keyboardHeight 变小 / 面板高度变大）也是安全的：
+   *    键盘收起只会让这个位移更「过头」，不会留下半截面板。
+   */
+  private replyPanelHiddenOffset(): number {
+    return this.replyPanelHeight() + this.keyboardHeight + REPLY_SHEET_HIDE_EXTRA;
+  }
+
+  /**
+   * 二级回复面板发送成功后的同步（对齐上游 CommentViewModel.postReply）：
+   *  - 评论列表在本页的 CommentSection 里：把「父评论 id + 新回复」转进去，由它做
+   *    父评论 replyCount+1 / hasMoreReplies=true + 新回复本地插入（不整页刷新、不重新拉取回复）；
+   *  - 面板自己持有的父评论对象同步 +1，重新打开面板 / 面板标题里的回复数都是最新值。
+   * 面板一次只服务一条父评论（发送用的就是它自己的 id），因此这里无需再比对 id。
+   */
+  private onPanelReplied(parentCommentId: string, newReply: VideoComment | null): void {
+    if (this.disposed) {
+      return;
+    }
+    const panelComment: VideoComment | null = this.replyPanelComment;
+    if (panelComment !== null) {
+      this.replyPanelComment = applyReplyIncrement(panelComment);
+    }
+    this.commentHandle.applyReplyResult(parentCommentId, newReply);
+  }
+
+  /**
+   * Index 收到系统返回、判定「面板开着」时自增 tick，这里关掉最上层的那个面板。
+   *
+   * 层级（从下到上）：作者作品面板 / 系列面板挂在页面根 Stack（zIndex 30，系列挂得更晚 →
+   * 若两者同时存在，系列在上）→ 回复面板挂在评论 Tab 内（最上层）。因此逐层关闭顺序是
+   * **回复 → 系列 → 作者作品**：每次返回只关一层，不会一下把详情页 pop 掉。
+   */
   onExitVideoPanelTick(): void {
-    // 回复面板叠在作者作品面板之上打开的可能性不为 0，先关更上层的
+    // 回复面板叠在作者作品 / 系列面板之上打开的可能性不为 0，先关更上层的
     if (this.replyPanelComment !== null) {
       this.closeReplyPanel();
+      return;
+    }
+    // 系列面板与作者作品面板都是根 Stack 上的全屏浮层，系列视作更上一层（见 build 里挂载顺序）
+    if (this.seriesPanelOpen) {
+      this.closeSeriesPanel();
       return;
     }
     if (this.authorWorksPanelOpen) {
@@ -1249,8 +1968,27 @@ export struct VideoPage {
     if (this.loadedCode.length === 0 || this.disposed) {
       return;
     }
-    this.reload(false);
+    // 退出登录 / 会话失效：二级输入框必须收起（未登录不能写评论，且焦点应离开已失效的编辑区）
+    if (!this.loggedIn && this.composerOpen) {
+      this.closeSecondaryComposer();
+    }
+    // 登录成功返回后：详情很可能命中登录前的 HTTP 缓存（既有旧会话 token，也有旧收藏状态），
+    // reload 负责刷新页面数据；reload 完成后再强制同步一次当前会话 token 写回 video，
+    // 保证紧接着点收藏 / 赞 / 稍后再看直接用新 token（登录页收尾也已预热过 HanimeApi 缓存）。
+    this.reload(false).then((): void => {
+      this.syncCsrfAfterLoginChange();
+    }).catch((): void => {
+      // reload 内部已处理错误提示；token 同步失败由写操作 419 重试兜底
+    });
     this.commentReloadToken = this.commentReloadToken + 1;
+  }
+
+  /** 登录态变化后强制同步一次当前会话 token（仅登录成功时；退出登录不额外请求） */
+  private async syncCsrfAfterLoginChange(): Promise<void> {
+    if (this.disposed || !this.loggedIn) {
+      return;
+    }
+    await this.refreshActionToken();
   }
 
   /** Cloudflare 网页验证完成后自动重试详情页（WebPage 写入 cfVerifyTick） */
@@ -1793,17 +2531,6 @@ export struct VideoPage {
     return (this.viewportWidth - this.playerAreaWidth()) / 2;
   }
 
-  /**
-   * 评论数文案：显示在底部悬浮评论输入框内部左侧的小标签（「评论 N」；无数据时只显示「评论」）。
-   * 登录态输入条与未登录「登录后参与评论」胶囊共用。
-   */
-  commentTitle(): string {
-    if (this.commentCount > 0) {
-      return '评论 ' + this.commentCount;
-    }
-    return '评论';
-  }
-
   // ---------------------------------------------------------------------------
   // 页内横屏全屏：窗口方向 + 系统栏（播放器 UI 由 InlinePlayer 控制层负责）
   // ---------------------------------------------------------------------------
@@ -1922,7 +2649,14 @@ export struct VideoPage {
     }
     this.pageVisible = visible;
     if (visible) {
+      // 回到本页时输入框可能仍持有焦点（键盘一直弹着）：重新启动键盘高度轮询兜底
+      if (this.composerFocused || this.replyPanelComment !== null) {
+        this.startKeyboardPoll();
+      }
       this.applyStatusBarContentColor('#FFFFFF');
+      // 回到本页（如从登录页返回 / 从网页返回）：已登录但详情页 token 还是登录前的旧值 / 空值时，
+      // 静默同步一次当前会话 token（不弹提示、不重新加载整页），保证随后点收藏不用再碰 419。
+      this.syncCsrfTokenIfNeeded();
       if (this.fs) {
         // 回到仍处于页内全屏的本页：重新隐藏系统栏，恢复全屏沉浸（覆盖期间曾为二级页放开系统栏）
         this.setSystemBarsVisible(false);
@@ -1933,6 +2667,8 @@ export struct VideoPage {
       }
       return;
     }
+    // 页面被完全覆盖 / 退到后台：停掉键盘高度轮询（不可见时没有必要跑定时器；回到本页再重启）
+    this.stopKeyboardPoll();
     if (this.fs) {
       // 全屏播放页被其它页面（网页等）覆盖：二级页需要正常的状态栏 / 导航条，先还回来；
       // 返回本页时上面的 visible 分支会重新隐藏，全屏状态不丢。
@@ -2103,7 +2839,8 @@ export struct VideoPage {
    * 折叠播放器时记录一次进度快照（0~1）。
    *
    * 折叠后 playerLayer 高度为 0 并最终 Visibility.None，InlinePlayer 内部的常显进度条随画面一起隐藏；
-   * 为了「折叠也始终显示进度」，本页在把手热区顶部补画一条，需要播放器内部的 position / duration。
+   * 为了「折叠也始终显示进度」，本页在把手热区顶部补画一条，需要播放器内部的 position / duration，
+   * 以及「已缓冲终点」比例（画灰段用，与主进度条同一个 bufferedEndRatio()）。
    */
   private captureCollapsedProgress(): void {
     const duration: number = this.playerHandle.currentDurationMs();
@@ -2111,10 +2848,17 @@ export struct VideoPage {
     if (!(duration > 0)) {
       // 时长未知（网页播放 / 还没加载出媒体）：没有可画的进度，保持 -1 不画（而不是画一条空轨道）
       this.collapsedProgressRatio = -1;
+      this.collapsedBufferedRatio = -1;
       return;
     }
     const ratio: number = position / duration;
-    this.collapsedProgressRatio = Number.isFinite(ratio) ? Math.min(1, Math.max(0, ratio)) : 0;
+    const played: number = Number.isFinite(ratio) ? Math.min(1, Math.max(0, ratio)) : 0;
+    this.collapsedProgressRatio = played;
+    // 已缓冲终点由播放器按与主进度条相同的公式算出，这里只做一次 0~1 兜底 clamp；
+    // 取 max 保证快照里的灰段不会短于已播放段（真实值晚到 / 暂缺时的同一个保护）
+    const buffered: number = this.playerHandle.currentBufferedEndRatio();
+    const bufferedRatio: number = Number.isFinite(buffered) ? Math.min(1, Math.max(0, buffered)) : played;
+    this.collapsedBufferedRatio = Math.max(played, bufferedRatio);
   }
 
   /** 折叠态常显进度条的宽度百分比（0~1 → '0%'~'100%'） */
@@ -2126,9 +2870,19 @@ export struct VideoPage {
     return (Math.min(1, ratio) * 100) + '%';
   }
 
+  /** 折叠态常显进度条「已缓冲」段的宽度百分比（0~1 → '0%'~'100%'） */
+  collapsedBufferedWidth(): string {
+    const ratio: number = this.collapsedBufferedRatio;
+    if (!(ratio > 0)) {
+      return '0%';
+    }
+    return (Math.min(1, ratio) * 100) + '%';
+  }
+
   /**
    * 折叠态播放器底部的常显细进度条（播放器高度为 0 后由本页补画）：
    * 画在把手热区最顶部 = 折叠后播放器的下边缘；不拦截触摸（把手手势 / 点击照常）。
+   * 三层与 InlinePlayer 主进度条一致：轨道 + 已缓冲灰段（0 → 已缓冲终点）+ 已播放主题色段。
    */
   @Builder
   collapsedProgressBar() {
@@ -2138,6 +2892,12 @@ export struct VideoPage {
         .height(COLLAPSED_PROGRESS_HEIGHT)
         .borderRadius(2)
         .backgroundColor(COLLAPSED_PROGRESS_TRACK);
+      // 已缓冲段：从 0 画到折叠快照的已缓冲终点
+      Row()
+        .width(this.collapsedBufferedWidth())
+        .height(COLLAPSED_PROGRESS_HEIGHT)
+        .borderRadius(2)
+        .backgroundColor(COLLAPSED_PROGRESS_BUFFERED);
       Row()
         .width(this.collapsedProgressWidth())
         .height(COLLAPSED_PROGRESS_HEIGHT)
@@ -2456,37 +3216,184 @@ export struct VideoPage {
   // 未登录：收藏 / 赞 / 踩保持原「引导登录」行为；稍后再看维持原本地行为（离线可用）。
   // ---------------------------------------------------------------------------
 
-  /** 写操作失败：登录过期时统一清理登录态，再按错误类型提示 */
+  // ---------------------------------------------------------------------------
+  // CSRF token 自动同步 + 写操作失败重试
+  //
+  // 对齐上游语义：Android 每次页面解析都会更新全局 `AppViewModel.csrfToken`，所有写操作
+  // （like / save / comment / subscribe）都用这个「当前页面解析出来的 token」发请求，
+  // 所以登录后再刷新页面拿到的 token 一定与当前会话一致。
+  //
+  // 我们这里补的是同一件事的兜底：
+  //  - 详情页可能是在登录前拉的，`video.csrfToken` 还是旧会话 token → 写操作前静默同步；
+  //  - 万一仍 419（Laravel CSRF token mismatch）/ 401 → 静默刷新 token 后自动重试一次；
+  //  - 只有在「真会话失效（302 跳登录页 / 404 未登录 / 重试后仍失效）」时才清登录态并
+  //    直接打开登录页（对齐上游 MainActivity 的 onRequireLogin = gotoLoginActivity）。
+  // ---------------------------------------------------------------------------
+
+  /** 只替换 csrfToken 的 video 拷贝（@State 必须整体重赋值；ArkTS 禁止对象展开） */
+  private withCsrfToken(video: HanimeVideo, token: string): HanimeVideo {
+    const next: HanimeVideo = {
+      videoCode: video.videoCode,
+      title: video.title,
+      chineseTitle: video.chineseTitle,
+      introduction: video.introduction,
+      coverUrl: video.coverUrl,
+      uploadTime: video.uploadTime,
+      views: video.views,
+      favTimes: video.favTimes,
+      unlikesCount: video.unlikesCount,
+      isFav: video.isFav,
+      isUnlike: video.isUnlike,
+      csrfToken: token,
+      currentUserId: video.currentUserId,
+      tags: video.tags,
+      sources: video.sources,
+      myList: video.myList,
+      playlist: video.playlist,
+      relatedHanimes: video.relatedHanimes,
+      artist: video.artist,
+      originalComic: video.originalComic,
+      commentCount: video.commentCount
+    };
+    return next;
+  }
+
+  /**
+   * 静默拉取当前会话的 CSRF token 并写回 `@State video`（不弹提示、不重新加载整页）。
+   * token 来源见 HanimeApi.fetchCsrfToken：当前详情页 / 首页 HTML → XSRF-TOKEN cookie 回退。
+   */
+  private async refreshActionToken(): Promise<string> {
+    if (this.disposed) {
+      return '';
+    }
+    const code: string = this.video.videoCode.length > 0 ? this.video.videoCode : this.videoCode();
+    let token: string = '';
+    try {
+      if (code.length > 0) {
+        token = await api.fetchCsrfToken(code);
+      } else {
+        token = await api.fetchCsrfToken();
+      }
+    } catch (e) {
+      token = '';
+    }
+    if (this.disposed || token.length === 0) {
+      return token;
+    }
+    this.video = this.withCsrfToken(this.video, token);
+    return token;
+  }
+
+  /**
+   * 回到前台 / 刚进入页面兜底：已登录但 `video.csrfToken` 为空（详情是登录前拉的）时
+   * 静默同步一次；不弹提示、不重新加载整页。拿到后后续收藏 / 赞踩 / 稍后再看直接可用。
+   */
+  private async syncCsrfTokenIfNeeded(): Promise<void> {
+    // loading 期间详情请求在途：此时 video 还是空对象，先同步会与 reload 的详情请求重复
+    if (this.disposed || this.loading || !this.loggedIn ||
+      this.video.csrfToken.length > 0 || this.csrfSyncing) {
+      return;
+    }
+    this.csrfSyncing = true;
+    try {
+      await this.refreshActionToken();
+    } finally {
+      this.csrfSyncing = false;
+    }
+  }
+
+  /** 419（Laravel CSRF token mismatch）/ 401：页面 token 与当前会话不同步，刷新后重试即可 */
+  private isCsrfMismatch(error: Error): boolean {
+    if (!(error instanceof LoginExpiredError)) {
+      return false;
+    }
+    const code: number = (error as LoginExpiredError).code;
+    return code === 419 || code === 401;
+  }
+
+  /**
+   * 站点写操作统一执行器（收藏 / 赞踩 / 稍后再看 / 关注作者）。
+   *
+   *  - 发起前 token 为空 → 先静默同步（fetchCsrfToken）并写回 video.csrfToken；
+   *  - 抛 LoginExpiredError 且 code 419/401 → 静默刷新 token 后**自动重试原操作一次**；
+   *  - 重试仍失败（含 302 跳登录页 / 404 未登录）→ showActionError 走
+   *    「清登录态 + 打开登录页」，不再出现「请稍后重试」这种死路提示。
+   *
+   * @returns true=成功；false=失败（调用方负责回滚乐观更新）
+   */
+  private async runSiteWrite(action: (token: string) => Promise<void>): Promise<boolean> {
+    let token: string = this.video.csrfToken;
+    if (token.length === 0) {
+      token = await this.refreshActionToken();
+    }
+    try {
+      await action(token);
+      return true;
+    } catch (rawError) {
+      const error: Error = rawError as Error;
+      if (!this.isCsrfMismatch(error)) {
+        this.showActionError(error);
+        return false;
+      }
+    }
+    // 页面已经销毁（用户离开本页）时不再重试写操作，避免对着旧页面重复提交
+    if (this.disposed) {
+      return false;
+    }
+    const refreshed: string = await this.refreshActionToken();
+    try {
+      await action(refreshed);
+      return true;
+    } catch (retryRawError) {
+      const retryError: Error = retryRawError as Error;
+      this.showActionError(retryError);
+      return false;
+    }
+  }
+
   /**
    * 动作区写操作失败的统一处理。
    *
-   * 关键点：**不是所有 LoginExpiredError 都该退出登录**。
-   *  - 302（被重定向到 /login）与 404（未登录）才是真的会话失效 → 退出登录；
-   *  - 419（Laravel CSRF token mismatch）、401 多半只是页面上的 csrfToken 与当前会话不同步
-   *    （例如刚登录、或在别的域名上刷新过会话），此时把用户整号踢掉太重了 ——
-   *    这里改成自动重新拉一次详情拿新 token，提示用户再点一次即可。
-   *    这也是「点收藏 / 稍后再看就掉登录」的直接原因。
+   *  - LoginExpiredError（302 被重定向到 /login / 404 未登录 / 重试后仍 419/401）
+   *    才是真的会话失效 → 清登录态 + 直接打开登录页（对齐上游 onRequireLogin）；
+   *  - 其它错误（网络 / Cloudflare / 解析失败…）按类型提示，不踢登录态。
    */
   private showActionError(rawError: Error): void {
     if (rawError instanceof LoginExpiredError) {
-      const code: number = (rawError as LoginExpiredError).code;
-      if (code === 419 || code === 401) {
-        Toast.show('登录状态需要同步，正在刷新…请稍后重试');
-        this.reload(false);
-        return;
-      }
-      SessionActions.onSessionExpired();
+      this.handleSessionExpired();
+      return;
     }
-    Toast.show(describeError(rawError));
+    if (!this.disposed) {
+      Toast.show(describeError(rawError));
+    }
   }
 
-  /** 站点写操作前置校验：已登录但页面还没拿到 csrf（例如刚登录 / 详情未刷新）时提示刷新 */
-  private ensureCsrfReady(): boolean {
-    if (this.video.csrfToken.length > 0) {
-      return true;
+  /**
+   * 会话已失效：清 cookie / 登录态，并照抄上游 `onRequireLogin = { gotoLoginActivity() }`
+   * 的行为直接打开登录页（用户登录成功返回后 onLoginChanged 会重新拉详情拿新 token）。
+   */
+  private handleSessionExpired(): void {
+    const wasLoggedIn: boolean = this.loggedIn;
+    // notify=false：统一用下面这句更准确的文案，避免 SessionActions 再弹一条旧文案。
+    // 清理登录态是全局行为：即使本页已被销毁也照做（旧 cookie 不应该继续被信任）。
+    SessionActions.onSessionExpired(false);
+    if (this.disposed) {
+      return;
     }
-    Toast.show('登录状态未就绪，请下拉刷新后重试');
-    return false;
+    Toast.show('登录已失效，请重新登录');
+    // 并发多个写操作同时失效时只跳一次登录页（onSessionExpired 已把 loggedIn 置 false）
+    if (wasLoggedIn) {
+      Router.openLogin();
+    }
+  }
+
+  /** 失败回滚：恢复操作前快照，但保留刚刚静默同步到的 token（token 不是乐观状态的一部分） */
+  private rollbackVideo(prevVideo: HanimeVideo): HanimeVideo {
+    const token: string = this.video.csrfToken;
+    if (token.length > 0) {
+      return this.withCsrfToken(prevVideo, token);
+    }
+    return prevVideo;
   }
 
   /** 收藏：登录态写站点 POST /like，乐观更新 + 失败回滚，成功后再镜像本地收藏 */
@@ -2528,35 +3435,34 @@ export struct VideoPage {
     if (this.favBusy) {
       return;
     }
-    if (!this.ensureCsrfReady()) {
-      return;
-    }
     const target: boolean = !this.fav;
     const prevVideo: HanimeVideo = this.video;
     const prevFav: boolean = this.fav;
     // 用户已手动操作：作废仍在途的初始态校正
     this.actionSeq = this.actionSeq + 1;
     this.favBusy = true;
-    // 乐观更新：先点亮 / 熄灭按钮（失败在 catch 里回滚）
+    // 乐观更新：先点亮 / 熄灭按钮（失败后回滚）
     this.fav = target;
     this.video = applyVideoFavorite(prevVideo, target);
     // 收藏按钮弹簧：选中时 1 → 1.18 → 1
     this.playScaleBounce('fav');
+    // 站点写入：token 空则自动同步，419/401 自动刷新后重试一次
+    // favVideo(cancel: !target)：target=true 表示收藏（cancel=false）
     let siteOk: boolean = false;
     try {
-      // favVideo(cancel: !target)：target=true 表示收藏（cancel=false）
-      await api.favVideo(prevVideo.videoCode, !target, prevVideo.currentUserId, prevVideo.csrfToken);
-      siteOk = true;
-    } catch (e) {
-      if (!this.disposed) {
-        this.video = prevVideo;
-        this.fav = prevFav;
-        this.showActionError(e as Error);
-      }
+      siteOk = await this.runSiteWrite((token: string): Promise<void> => api.favVideo(
+        prevVideo.videoCode, !target, prevVideo.currentUserId, token));
     } finally {
       this.favBusy = false;
     }
-    if (!siteOk || this.disposed) {
+    if (!siteOk) {
+      if (!this.disposed) {
+        this.video = this.rollbackVideo(prevVideo);
+        this.fav = prevFav;
+      }
+      return;
+    }
+    if (this.disposed) {
       return;
     }
     // 站点成功：本地收藏仅作镜像（本地写失败不回滚账号状态）
@@ -2594,26 +3500,26 @@ export struct VideoPage {
     if (this.subBusy) {
       return;
     }
-    if (!this.ensureCsrfReady()) {
-      return;
-    }
     const target: boolean = !artist.isSubscribed;
     const prevVideo: HanimeVideo = this.video;
     this.subBusy = true;
-    // 乐观更新：先切按钮文案，失败在 catch 里回滚
+    // 乐观更新：先切按钮文案，失败后回滚
     this.video = applyArtistSubscribed(prevVideo, target);
+    let siteOk: boolean = false;
     try {
-      await api.subscribeArtist(artist.userId, artist.artistId, target, prevVideo.csrfToken);
-      if (!this.disposed) {
-        Toast.show(target ? '已关注作者' : '已取消关注');
-      }
-    } catch (e) {
-      if (!this.disposed) {
-        this.video = prevVideo;
-        this.showActionError(e as Error);
-      }
+      siteOk = await this.runSiteWrite((token: string): Promise<void> => api.subscribeArtist(
+        artist.userId, artist.artistId, target, token));
     } finally {
       this.subBusy = false;
+    }
+    if (!siteOk) {
+      if (!this.disposed) {
+        this.video = this.rollbackVideo(prevVideo);
+      }
+      return;
+    }
+    if (!this.disposed) {
+      Toast.show(target ? '已关注作者' : '已取消关注');
     }
   }
 
@@ -2625,9 +3531,6 @@ export struct VideoPage {
       return;
     }
     if (this.rateBusy) {
-      return;
-    }
-    if (!this.ensureCsrfReady()) {
       return;
     }
     // 操作前快照：接口入参必须是「点击前」的 isFav / isUnlike / 计数（服务端据此切换）
@@ -2642,19 +3545,20 @@ export struct VideoPage {
     this.playScaleBounce(positive ? 'like' : 'dislike');
     let siteOk: boolean = false;
     try {
-      await api.rateVideo(prevVideo.videoCode, positive, prevVideo.isFav, prevVideo.isUnlike,
-        prevVideo.favTimes, prevVideo.unlikesCount, prevVideo.currentUserId, prevVideo.csrfToken);
-      siteOk = true;
-    } catch (e) {
-      if (!this.disposed) {
-        this.video = prevVideo;
-        this.fav = prevFav;
-        this.showActionError(e as Error);
-      }
+      siteOk = await this.runSiteWrite((token: string): Promise<void> => api.rateVideo(
+        prevVideo.videoCode, positive, prevVideo.isFav, prevVideo.isUnlike,
+        prevVideo.favTimes, prevVideo.unlikesCount, prevVideo.currentUserId, token));
     } finally {
       this.rateBusy = false;
     }
-    if (!siteOk || this.disposed) {
+    if (!siteOk) {
+      if (!this.disposed) {
+        this.video = this.rollbackVideo(prevVideo);
+        this.fav = prevFav;
+      }
+      return;
+    }
+    if (this.disposed) {
       return;
     }
     // 站点 like 与收藏是同一份状态（isFav），本地镜像跟着同步；本地失败不回滚
@@ -2706,26 +3610,24 @@ export struct VideoPage {
       }
       return;
     }
-    if (!this.ensureCsrfReady()) {
-      return;
-    }
     const prevVideo: HanimeVideo = this.video;
     this.laterBusy = true;
     this.watchLater = target;
     this.playScaleBounce('later');
     let siteOk: boolean = false;
     try {
-      await api.addToMyList(WATCH_LATER_LIST_CODE, prevVideo.videoCode, target, prevVideo.csrfToken);
-      siteOk = true;
-    } catch (e) {
-      if (!this.disposed) {
-        this.watchLater = prevLater;
-        this.showActionError(e as Error);
-      }
+      siteOk = await this.runSiteWrite((token: string): Promise<void> => api.addToMyList(
+        WATCH_LATER_LIST_CODE, prevVideo.videoCode, target, token));
     } finally {
       this.laterBusy = false;
     }
-    if (!siteOk || this.disposed) {
+    if (!siteOk) {
+      if (!this.disposed) {
+        this.watchLater = prevLater;
+      }
+      return;
+    }
+    if (this.disposed) {
       return;
     }
     // 站点成功：本地稍后再看镜像同步（本地失败不回滚账号状态）
@@ -2904,6 +3806,8 @@ export struct VideoPage {
         .fontColor(Theme.colors().textPrimary)
         .maxLines(3)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
+        // 标题可长按选中 / 复制（简介内容整体支持复制，不影响布局与其它点击行为）
+        .copyOption(CopyOptions.LocalDevice)
         .width('100%');
 
       if (this.secondaryTitle().length > 0) {
@@ -2913,6 +3817,7 @@ export struct VideoPage {
           .fontColor(Theme.colors().textSecondary)
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .copyOption(CopyOptions.LocalDevice)
           .margin({ top: 6 })
           .width('100%');
       }
@@ -3211,9 +4116,13 @@ export struct VideoPage {
       })
       // 跟手 1:1 + 触发距离 110，与首页/列表页同一套手感（KHenTai GalleryListView.ets:886-889）
       .pullDownRatio(1)
-      .refreshOffset(110)
+      .refreshOffset(150)
       .onStateChange((state: RefreshStatus) => {
         this.refreshStatus = state;
+      })
+      // 下拉偏移量跟手回传：PullRefreshHeader 只在 offset > 0（真的产生了下拉位移）时显示
+      .onOffsetChange((offset: number) => {
+        this.refreshDragOffset = offset;
       })
       .width('100%')
       .height('100%');
@@ -3221,7 +4130,8 @@ export struct VideoPage {
       PullRefreshHeader({
         status: this.refreshStatus,
         refreshing: this.refreshing,
-        topInset: 0
+        topInset: 0,
+        dragOffset: this.refreshDragOffset
       });
     }
     .width('100%')
@@ -3391,6 +4301,8 @@ export struct VideoPage {
             .fontColor(Theme.colors().textSecondary)
             .maxLines(this.introExpanded ? 200 : 4)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
+            // 简介正文支持长按选中 / 复制；展开 / 收起仍由下方独立按钮控制，互不影响
+            .copyOption(CopyOptions.LocalDevice)
             .width('100%');
           if (this.introText().length > INTRO_COLLAPSE_LENGTH) {
             Text(this.introExpanded ? '收起' : '展开')
@@ -3430,17 +4342,29 @@ export struct VideoPage {
    *    网格在面板内独立竖向滚动，不与简介页 Scroll 抢手势。
    */
   /**
-   * 「回复」二级面板（全屏遮罩 + 居中沉浸材质面板）：
-   * 与作者作品面板同一套开合观感（200ms Friction 淡入 + scale 0.94→1 + 上移 12），
-   * 内容由 ReplyPanel 自己按评论 id 拉取，列表本体保持不被撑高。
+   * 「评论详情」底部面板（PuraPily CommentThreadPanel 式 bottom sheet）：
+   *  - **只覆盖评论 Tab 内容区**：节点挂在评论 Tab 的 Stack 里（见 commentTab，作为最上层），
+   *    遮罩 / sheet 的坐标原点就是评论内容区，因此不会盖住播放器、把手、简介 / 相关推荐 Tab；
+   *  - 遮罩：宽高 100%（= 评论内容区）的半透明遮罩，拦点击、点击关闭；透明度跟随滑入 / 滑出；
+   *  - 面板贴评论内容区底部通栏（左右不留边），挂在 Stack 底部（alignContent Bottom）；
+   *    宽 = 评论内容区宽（100%），高 = min(区域高 × 92%, 区域高 - 键盘高 - 8)（与 ReplyPanel 共用
+   *    replySheetHeight），顶部圆角 12（面板内部画），永远不越过评论内容区顶部；
+   *  - 键盘避让：外层容器 `.margin({ bottom: keyboardHeight })` 把整块面板抬到输入法上方，
+   *    面板高度同步收紧（见 replyPanelHeight），悬浮输入条始终可见且仍在评论内容区内；
+   *  - 动效：从评论内容区下方滑入 280ms Curve.Friction + 遮罩淡入；关闭时向下滑出 220ms + 遮罩淡出，
+   *    动画结束后由定时器卸载节点（见 openReplyPanel / closeReplyPanel）；
+   *  - 内容由 ReplyPanel 自己按父评论 id 拉取，列表本体独立滚动、不撑高页面。
    */
   @Builder
   replyPanelOverlay() {
-    Stack({ alignContent: Alignment.Center }) {
+    Stack({ alignContent: Alignment.Bottom }) {
+      // 遮罩：铺满评论 Tab 内容区（不是整窗），拦截区域内所有点击（点击关闭）；
+      // 透明度与滑入 / 滑出同步淡入淡出
       Column()
         .width('100%')
         .height('100%')
         .backgroundColor(Theme.colors().overlay)
+        .opacity(this.replySheetScrim)
         .onClick(() => {
           this.closeReplyPanel();
         });
@@ -3448,35 +4372,67 @@ export struct VideoPage {
         Column() {
           ReplyPanel({
             comment: this.replyPanelComment as VideoComment,
-            panelHeight: this.replyPanelHeight(),
+            token: this.video.csrfToken,
+            videoCode: this.video.videoCode,
+            // 面板只按「评论 Tab 内容区高度」算尺寸（不再传整窗高度 / 状态栏高度）
+            areaHeight: this.replyAreaHeight(),
+            keyboardHeight: this.keyboardHeight,
             onClose: () => {
               this.closeReplyPanel();
+            },
+            onSwipeClose: () => {
+              // 标题行下滑关闭：面板已滑出屏幕，这里直接卸载
+              this.onReplyPanelSwipeClose();
+            },
+            onInputFocusChange: (focused: boolean) => {
+              this.onReplyPanelInputFocusChange(focused);
+            },
+            onCommentChanged: (updated: VideoComment) => {
+              // 面板内对原评论点赞 / 点踩：同步面板持有对象（重新打开面板时状态一致）
+              this.replyPanelComment = updated;
+            },
+            onReplyPosted: (parentCommentId: string, newReply: VideoComment | null) => {
+              // 面板内回复成功：主列表与面板本地同步（不整页刷新、不重新拉取回复）
+              this.onPanelReplied(parentCommentId, newReply);
             }
           });
         }
-        .width('90%')
-        .constraintSize({ maxWidth: 520 })
-        .height(this.replyPanelHeight());
+        .width('100%')
+        .height(this.replyPanelHeight())
+        // 键盘弹起时整块面板抬到输入法上方（窗口避让为 NONE，由本页手动偏移）
+        .margin({ bottom: this.keyboardHeight })
+        // 滑入 / 滑出位移（0 = 展开位；replyPanelHiddenOffset = 完全移出评论内容区底边）
+        .translate({ x: 0, y: this.replySheetOffset });
       }
     }
     .width('100%')
     .height('100%')
-    .zIndex(30)
-    .transition(TransitionEffect.OPACITY
-      .animation({ duration: 200, curve: Curve.Friction })
-      .combine(TransitionEffect.scale({ x: 0.94, y: 0.94 })
-        .animation({ duration: 200, curve: Curve.Friction }))
-      .combine(TransitionEffect.translate({ y: 12 })
-        .animation({ duration: 200, curve: Curve.Friction })));
+    // 裁剪到评论区：即使尺寸兜底 / 滑出位移算出偏差，遮罩与 sheet 也不可能画到播放器 / 其它 Tab 上
+    .clip(true)
+    .zIndex(30);
   }
 
-  /** 回复面板高度：随窗口走，最小 380、最大 620 */
+  /**
+   * 「评论详情」面板高度：与 ReplyPanel 共用同一个公式（replySheetHeight），
+   * 保证外层容器高度 / 滑出位移与面板自身高度严格一致（不会出现半截面板或滑出后残留）。
+   * 入参是评论 Tab 内容区高度（commentTab 实测回传）：面板只在这个区域内，
+   * 高度 = min(区域高 × 92%, 区域高 - 键盘高 - 8)，键盘弹起时同步收紧、不越过区域顶部。
+   */
   private replyPanelHeight(): number {
-    const base: number = this.viewportHeight > 0 ? this.viewportHeight * 0.7 : 520;
-    if (base < 380) {
-      return 380;
+    return replySheetHeight(this.replyAreaHeight(), this.keyboardHeight);
+  }
+
+  /**
+   * 评论 Tab 内容区高度（vp）：replyPanelOverlay 的遮罩 / sheet 高度 / 滑出位移统一用它。
+   * 面板首次挂载那一帧可能还没拿到 onAreaChange 的实测值，此时退回整窗高度作为兜底：
+   * 兜底值只会让「隐藏位移」偏大（面板落在评论内容区之外），等实测值落地后动画到展开位，
+   * 不会出现半截面板。
+   */
+  private replyAreaHeight(): number {
+    if (this.commentAreaHeight > 0) {
+      return this.commentAreaHeight;
     }
-    return base > 620 ? 620 : base;
+    return this.viewportHeight > 0 ? this.viewportHeight : 640;
   }
 
   @Builder
@@ -3654,6 +4610,166 @@ export struct VideoPage {
     .height(this.authorWorksPanelHeight());
   }
 
+  /**
+   * 系列视频「全部」二级面板（简介 tab 系列区块标题行「全部 N ›」打开）：
+   *  - 全屏半透明遮罩（Theme.colors().overlay）：拦截所有点击、点击关闭；zIndex 30 盖在简介页内容之上，
+   *    节点挂在页面根 Stack 最后一项（见 build()，挂得比作者作品面板更晚 → 同层时在最上层）；
+   *  - 开合动画 200ms Curve.Friction：遮罩淡入淡出 + 面板 scale 0.94→1 / 上移 12→0（与作者作品面板同款）；
+   *  - 面板本身是 GlassCapsule kind 'panel' 沉浸材质，网格在面板内独立竖向滚动，不与简介页 Scroll 抢手势。
+   */
+  @Builder
+  seriesPanelOverlay() {
+    Stack({ alignContent: Alignment.Center }) {
+      // 遮罩：整屏半透明，拦截所有点击（点击关闭）
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(Theme.colors().overlay)
+        .onClick(() => {
+          this.closeSeriesPanel();
+        });
+      // 居中圆角面板（沉浸材质）
+      this.seriesPanel();
+    }
+    .width('100%')
+    .height('100%')
+    .zIndex(30)
+    .transition(TransitionEffect.OPACITY
+      .animation({ duration: SERIES_PANEL_ANIM_MS, curve: Curve.Friction })
+      .combine(TransitionEffect.scale({ x: 0.94, y: 0.94 })
+        .animation({ duration: SERIES_PANEL_ANIM_MS, curve: Curve.Friction }))
+      .combine(TransitionEffect.translate({ y: 12 })
+        .animation({ duration: SERIES_PANEL_ANIM_MS, curve: Curve.Friction })));
+  }
+
+  /**
+   * 面板容器：宽 = 窗口宽 92%（上限 560）、高按网格内容估算并夹到窗口高 78%、圆角 26。
+   * 与作者作品面板同一套 GlassCapsule + ForEach key 重建材质宿主（capsuleHeight 是普通成员，
+   * 高度 / 条数变化后必须换 key，材质底板才能与内容严格同高、不被旧高度裁切）。
+   */
+  @Builder
+  seriesPanel() {
+    Column() {
+      ForEach([this.seriesPanelKey()], (panelKey: string) => {
+        GlassCapsule({
+          capsuleHeight: this.seriesPanelHeight(),
+          capsuleRadius: SERIES_PANEL_RADIUS,
+          kind: 'panel'
+        }) {
+          this.seriesPanelContent();
+        }
+      }, (panelKey: string) => panelKey);
+    }
+    .width(this.seriesPanelWidth())
+    .height(this.seriesPanelHeight());
+  }
+
+  /**
+   * 面板内容层（叠在沉浸材质之上）：「系列视频」+ 清单名副标题 + 30 关闭圆钮，
+   * 下方直接渲染 playlistVideos() 全部条目的网格（数据已在详情接口里，无加载 / 失败态）。
+   * 空列表只可能是「面板开着时详情刷新成没有系列」的极端时序，给一行提示并保持面板完整。
+   */
+  @Builder
+  seriesPanelContent() {
+    Column() {
+      Row() {
+        Column() {
+          Text('系列视频')
+            .fontSize(16)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(Theme.colors().textPrimary)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%');
+          Text(this.playlistTitle())
+            .fontSize(Dimens.captionSize)
+            .fontColor(Theme.colors().textSecondary)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .margin({ top: 2 })
+            .width('100%');
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start);
+        Row() {
+          Image($r('app.media.ic_close'))
+            .width(14)
+            .height(14)
+            .fillColor(Theme.colors().textSecondary);
+        }
+        .width(30)
+        .height(30)
+        .borderRadius(15)
+        .justifyContent(FlexAlign.Center)
+        .backgroundColor(Theme.colors().chipTint)
+        .border({ width: Glass.borderWidth(), color: Theme.colors().glassBorder })
+        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.9 })
+        .margin({ left: 8 })
+        .onClick(() => {
+          this.closeSeriesPanel();
+        });
+      }
+      .width('100%')
+      .height(SERIES_PANEL_TITLE_HEIGHT)
+      .alignItems(VerticalAlign.Center)
+      .padding({ left: SERIES_PANEL_PADDING, right: 12 });
+
+      if (this.playlistVideos().length === 0) {
+        Row() {
+          Text('暂无系列视频')
+            .fontSize(Dimens.bodySize)
+            .fontColor(Theme.colors().textHint);
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .justifyContent(FlexAlign.Center)
+        .alignItems(VerticalAlign.Center);
+      } else {
+        Grid() {
+          // key 与简介 tab 的系列横滑轨道同一口径（videoCode + title）：同一个系列在两处的节点身份一致
+          ForEach(this.playlistVideos(), (item: HanimeInfo) => {
+            GridItem() {
+              // 与作者作品面板同款：正在播放的那一条在封面左上角叠「正在播放」徽标（三根跳动音量条 + 文字），
+              // 卡片网格 / 点击逻辑完全不变（点自己会由 openSeriesVideo 忽略、只关面板）
+              Stack({ alignContent: Alignment.TopStart }) {
+                // cardWidth 传 0 = 卡片宽 100% 跟随网格列宽，与作者作品面板同一口径
+                VideoCard({
+                  item: item,
+                  cardWidth: 0,
+                  onTap: () => {
+                    this.openSeriesVideo(item.videoCode);
+                  }
+                });
+                if (item.videoCode === this.videoCode()) {
+                  NowPlayingBadge();
+                }
+              }
+              .width('100%');
+            }
+            .width('100%');
+          }, (item: HanimeInfo) => item.videoCode + item.title);
+        }
+        .columnsTemplate(this.seriesGridTemplate())
+        .columnsGap(Dimens.gap)
+        .rowsGap(Dimens.gap)
+        .width('100%')
+        .layoutWeight(1)
+        // 底部留出面板呼吸；网格高度由面板剩余空间决定，内容多时自身竖向滚动
+        .padding({
+          left: SERIES_PANEL_PADDING,
+          right: SERIES_PANEL_PADDING,
+          bottom: SERIES_PANEL_BOTTOM
+        })
+        // 系列条目数量有限（一条系列通常几条到几十条）：全部预构建，滚动经过任意位置都不出现卡片闪现
+        .cachedCount(this.playlistVideos().length)
+        .scrollBar(BarState.Auto)
+        .edgeEffect(EdgeEffect.Spring);
+      }
+    }
+    .width('100%')
+    .height(this.seriesPanelHeight());
+  }
+
   /** 标签 chips */
   @Builder
   tagsBlock() {
@@ -3678,29 +4794,53 @@ export struct VideoPage {
     .width('100%');
   }
 
-  /** 系列播放列表：SectionHeader + 横向 VideoCard（cardWidth 160） */
+  /**
+   * 系列播放列表：标题行（「系列视频」+ 清单名副标题 + 右侧「全部 N ›」）+ 横向 VideoCard（cardWidth 160）。
+   * 「全部 N ›」只在有系列时渲染（整个区块本来就在 length > 0 时才出现），点击打开系列视频二级面板。
+   */
   @Builder
   playlistBlock() {
     Column() {
       if (this.playlistVideos().length > 0) {
         // 对齐安卓 PlaylistSection 的 SectionHeader（VideoIntroductionScreen.kt:1640）：
         // 主标题固定「系列视频」，清单名作为副标题（原来把清单名当标题，长短不一、层级也不对）。
-        Column() {
-          Text('系列视频')
-            .fontSize(Dimens.subtitleSize)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(Theme.colors().textPrimary)
-            .width('100%');
-          Text(this.playlistTitle())
-            .fontSize(Dimens.captionSize)
-            .fontColor(Theme.colors().textSecondary)
+        // 右侧「全部 N ›」沿用 SectionHeader action 的观感（12~13 号 primary 色小胶囊 + LIGHT 点击反馈），
+        // N = 系列视频总数；与标题 / 副标题垂直居中，左列 layoutWeight(1) 让副标题先省略、按钮不被挤掉。
+        Row() {
+          Column() {
+            Text('系列视频')
+              .fontSize(Dimens.subtitleSize)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(Theme.colors().textPrimary)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%');
+            Text(this.playlistTitle())
+              .fontSize(Dimens.captionSize)
+              .fontColor(Theme.colors().textSecondary)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .margin({ top: 2 })
+              .width('100%');
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start);
+          Text('全部 ' + this.playlistVideos().length.toString() + ' ›')
+            .fontSize(Dimens.captionSize + 1)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(Theme.colors().primary)
             .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .margin({ top: 2 })
-            .width('100%');
+            .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+            .borderRadius(999)
+            .backgroundColor(Theme.colors().chipTint)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+            .margin({ left: 8 })
+            .onClick(() => {
+              this.openSeriesPanel();
+            });
         }
         .width('100%')
-        .alignItems(HorizontalAlign.Start)
+        .alignItems(VerticalAlign.Center)
         .padding({ left: Dimens.pagePadding, right: Dimens.pagePadding, bottom: 8 });
         List({ space: Dimens.gap }) {
           ForEach(this.playlistVideos(), (item: HanimeInfo) => {
@@ -3828,14 +4968,14 @@ export struct VideoPage {
 
   // ---------------------------------------------------------------------------
   // UI：评论 tab（复用 CommentSection 的 embedded 模式；列表铺满，
-  // 「评论数」移入底部悬浮输入框内部，输入框上方一行左侧为排序胶囊、右侧为圆形刷新钮）
+  // 底部「PuraPily 两级评论输入」：一级触发条 + 排序 / 回顶按钮一行；点触发条弹出二级输入框）
   // ---------------------------------------------------------------------------
 
   @Builder
   commentTab() {
     Stack({ alignContent: Alignment.Bottom }) {
       // 第 1 层：独立滚动的评论列表铺满整个 tab（顶部已无固定表头 / 悬浮胶囊），
-      // 顶部只留少量呼吸，底部预留悬浮输入框（含键盘态）高度
+      // 顶部只留少量呼吸，底部预留一级触发条 / 二级输入框（含键盘态）高度
       Column() {
         CommentSection({
           videoCode: this.video.videoCode,
@@ -3854,7 +4994,12 @@ export struct VideoPage {
             this.panelReplyName = name;
           },
           onSendingChange: (sending: boolean) => {
-            this.panelSending = sending;
+            // 发送状态驱动二级输入框「发布中」禁用态（见 onComposerSendingChange）
+            this.onComposerSendingChange(sending);
+          },
+          onPostResult: (success: boolean) => {
+            // 只有评论 / 回复发送成功才清空草稿并关闭二级输入框；失败保留内容可重试（见 onComposerPostResult）
+            this.onComposerPostResult(success);
           },
           onOpenReplies: (target: VideoComment) => {
             // 弹二级面板：面板自己按评论 id 拉回复，列表里不再就地展开
@@ -3866,31 +5011,57 @@ export struct VideoPage {
       .height('100%');
       // 评论列表内容不参与任何 tab 内容透明度 / 位移动画（opacity 恒 1、translate 恒 0）
 
-      // 第 2 层：悬浮评论输入框（三层 Stack：最底保险实底 / 沉浸材质背景 / 输入条内容），
-      // 输入框正上方一行：左侧评论排序胶囊 + 右侧独立圆形刷新钮（见 floatingComposer）
+      // 第 2 层：一级触发条一行（左侧触发条 + 右侧排序胶囊 / 回顶圆钮，见 floatingComposer）。
+      // 二级输入框打开期间这一层整体隐藏（避免双重入口）。
       this.floatingComposer();
+
+      // 第 2.5 层：二级评论输入框（PuraPily CommentInputBar 弹层）：点一级触发条后从底部滑入、
+      // 位于输入法上方；只在 composerOpen 时挂载，键盘收起 / 发送成功 / 点遮罩后播放收起动画再卸载。
+      if (this.composerOpen) {
+        this.secondaryComposerOverlay();
+      }
+
+      // 第 3 层（最上层）：评论详情回复面板。面板挂在评论 Tab 的 Stack 内而不是页面根 Stack，
+      // 遮罩 / sheet 的坐标原点就是评论内容区：只盖评论列表、不盖播放器 / 把手 / 其它 Tab，
+      // 横屏分栏时自动只占右侧面板区域，竖屏时只占播放器下方的评论区域。
+      if (this.replyPanelComment !== null) {
+        this.replyPanelOverlay();
+      }
     }
     .width('100%')
-    .height('100%');
+    .height('100%')
+    // 实测评论内容区高度：回复面板的遮罩 / sheet 高度 / 滑出位移都按它算（见 replyAreaHeight）。
+    // Tabs 的 tabBar 已由 TabContent 排除，这里量到的就是评论 Tab 纯内容区高度；
+    // 播放器展开 / 折叠、横竖屏切换、键盘避让导致的窗口变化都会触发刷新。
+    .onAreaChange((_oldValue: Area, newValue: Area) => {
+      let height: number = Number(newValue.height);
+      if (isNaN(height)) {
+        height = parseFloat(newValue.height.toString());
+      }
+      if (height > 0 && Math.abs(height - this.commentAreaHeight) > 0.5) {
+        this.commentAreaHeight = height;
+      }
+    });
   }
 
   /**
-   * 评论排序胶囊：悬浮在底部评论输入框正上方、左侧对齐（与右侧刷新圆钮同一行）。
+   * 评论排序胶囊（与一级触发条同一行、触发条右侧，见 floatingComposer）。
    *
-   * - 材质：GlassCapsule(capsuleHeight 36 / capsuleRadius 18 / kind 'composer') —— 与搜索胶囊、
-   *   旁边刷新圆钮、悬浮底栏同一档系统沉浸材质，不再用普通 chipTint 实底；
+   * - 高度统一 48 / 圆角 24（= 高度一半，胶囊形）：与左侧触发条、右侧回顶圆钮同高、垂直居中对齐；
+   * - 材质：GlassCapsule(capsuleHeight 48 / capsuleRadius 24 / kind 'composer') —— 与触发条、
+   *   回顶圆钮、悬浮底栏同一档系统沉浸材质；
    * - 内容层（材质之上）：⇅ 图标（次级色）+ 当前排序名（主色、Medium，4 字内不换行），
    *   内容层带 1vp glassBorder 描边；材质不可用时 GlassCapsule 内部回退 chipTint + 薄模糊 + 描边，
    *   深浅色主题下文字都可读；
    * - 点击弹自定义排序弹窗（openCommentSortMenu），排序只客户端重排已加载评论、不重新请求；
-   * - 宽度固定（96），切换排序时与右侧刷新圆钮都不会跳动；外层 40 高行内垂直居中。
+   * - 宽度固定（108），切换排序时与右侧回顶圆钮都不会跳动。
    */
   @Builder
   commentSortPill() {
     Column() {
       GlassCapsule({
         capsuleHeight: COMMENT_SORT_PILL_HEIGHT,
-        capsuleRadius: COMMENT_SORT_PILL_HEIGHT / 2,
+        capsuleRadius: COMMENT_SORT_PILL_RADIUS,
         kind: 'composer'
       }) {
         Row() {
@@ -3910,7 +5081,7 @@ export struct VideoPage {
         .padding({ left: 12, right: 12 })
         .justifyContent(FlexAlign.Center)
         .alignItems(VerticalAlign.Center)
-        .borderRadius(COMMENT_SORT_PILL_HEIGHT / 2)
+        .borderRadius(COMMENT_SORT_PILL_RADIUS)
         .border({ width: Glass.borderWidth(), color: Theme.colors().glassBorder });
       }
     }
@@ -4070,63 +5241,197 @@ export struct VideoPage {
   }
 
   /**
-   * 评论工具行（输入框正上方，高 40）：左侧排序胶囊 + 右侧独立圆形刷新钮。
-   *
-   * - 刷新钮直径 40 / 圆角 20，材质 / 描边与悬浮输入框同源：GlassCapsule(capsuleHeight 40 /
-   *   capsuleRadius 20 / kind 'composer')，内置系统沉浸材质与「chipTint + 薄模糊 + 描边」降级；
-   * - 刷新点击沿用 commentReloadToken 自增触发 CommentSection 重新拉首屏（与旧表头「刷新」一致）；
-   * - 排序胶囊点击弹 `openCommentSortMenu()`，只重排当前列表、不重新请求；
-   * - 外层通栏 Row 用 HitTestMode.Transparent：Row 自身与子节点（胶囊 / 圆钮）都参与命中测试，
-   *   两个按钮因此有确定的命中链；同时 Transparent 不阻塞兄弟节点，胶囊与圆钮之间由 Blank 占的
-   *   空白区域仍可拖拽滚动下方评论列表。
-   *   这里不再用 None —— None 会把 Row 自身从命中链里摘掉（只剩子节点参与），按钮的可点性完全
-   *   取决于子节点与宿主链，语义不明确；Transparent 同时满足「按钮可点」与「不挡下层手势」。
+   * 回顶圆钮（一级触发条右侧，48×48 / 圆角 24，与触发条 / 排序胶囊同高、垂直居中、间距 8）：
+   *  - 材质 / 描边与触发条同源：GlassCapsule(capsuleHeight 48 / capsuleRadius 24 / kind 'composer')
+   *    承载系统沉浸材质与「chipTint + 薄模糊 + 描边」降级，上面叠 1vp glassBorder 描边层与 ↑ 图标；
+   *  - 点击让 CommentSection 把内嵌评论列表滚回顶部（原「输入框上方一行右侧刷新圆钮」的回顶语义）；
+   *  - 未登录也显示（只影响列表滚动，不涉及评论写操作）。
    */
   @Builder
-  commentRefreshButton() {
-    Row() {
-      this.commentSortPill();
-      Blank();
-      Stack({ alignContent: Alignment.Center }) {
-        GlassCapsule({
-          capsuleHeight: COMMENT_REFRESH_SIZE,
-          capsuleRadius: COMMENT_REFRESH_SIZE / 2,
-          kind: 'composer'
-        }) {
-          Column()
-            .width('100%')
-            .height(COMMENT_REFRESH_SIZE)
-            .backgroundColor(Color.Transparent)
-            .hitTestBehavior(HitTestMode.None);
-        }
-        // 描边层（材质之上、↻ 文字之下）：与 commentSortPill 内容层同一套 glassBorder 细描边，
-        // 浅色主题下即站点排序按钮那种灰色细边；透明底 + 命中穿透，不改圆钮尺寸 / 位置 / 点击逻辑。
-        Row()
-          .width(COMMENT_REFRESH_SIZE)
+  commentTopButton() {
+    Stack({ alignContent: Alignment.Center }) {
+      GlassCapsule({
+        capsuleHeight: COMMENT_REFRESH_SIZE,
+        capsuleRadius: COMMENT_REFRESH_SIZE / 2,
+        kind: 'composer'
+      }) {
+        Column()
+          .width('100%')
           .height(COMMENT_REFRESH_SIZE)
-          .borderRadius(COMMENT_REFRESH_SIZE / 2)
           .backgroundColor(Color.Transparent)
-          .border({ width: Glass.borderWidth(), color: Theme.colors().glassBorder })
           .hitTestBehavior(HitTestMode.None);
-        Text('↑')
-          .fontSize(17)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(Theme.colors().textSecondary);
       }
-      .width(COMMENT_REFRESH_SIZE)
-      .height(COMMENT_REFRESH_SIZE)
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.92 })
-      .onClick(() => {
-        // 回顶：让 CommentSection 把内嵌列表滚到顶部（原先这里是重新拉取评论的刷新钮）
-        this.commentHandle.scrollToTop();
-      });
+      // 描边层（材质之上、↑ 图标之下）：与 commentSortPill 内容层同一套 glassBorder 细描边，
+      // 透明底 + 命中穿透，不改圆钮尺寸 / 位置 / 点击逻辑。
+      Row()
+        .width(COMMENT_REFRESH_SIZE)
+        .height(COMMENT_REFRESH_SIZE)
+        .borderRadius(COMMENT_REFRESH_SIZE / 2)
+        .backgroundColor(Color.Transparent)
+        .border({ width: Glass.borderWidth(), color: Theme.colors().glassBorder })
+        .hitTestBehavior(HitTestMode.None);
+      Text('↑')
+        .fontSize(COMMENT_SORT_ICON_SIZE)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(Theme.colors().textSecondary);
     }
-    .width('100%')
+    .width(COMMENT_REFRESH_SIZE)
     .height(COMMENT_REFRESH_SIZE)
-    .margin({ bottom: COMMENT_REFRESH_GAP })
-    .alignItems(VerticalAlign.Center)
-    // Transparent：胶囊 / 圆钮正常响应点击，透明通栏 Row 自身不阻塞下方评论列表的点击 / 滚动
-    .hitTestBehavior(HitTestMode.Transparent);
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.92 })
+    .onClick(() => {
+      // 回顶：让 CommentSection 把内嵌列表滚到顶部
+      this.commentHandle.scrollToTop();
+    })
+    .accessibilityText('回到评论顶部');
+  }
+
+  /**
+   * 一级评论触发条（PuraPily FloatingCommentEntry 式，常驻评论 Tab 底部一行，见 floatingComposer）：
+   *  - 左侧触发条 layoutWeight(1)：高 48 / 圆角 24 / GlassCapsule 沉浸材质 + 1vp glassBorder；
+   *  - 内容「说点什么…」或「回复 @xxx…」：13 号 hint 色、单行省略，右侧一个 ✎ 小图标；
+   *    （「评论 N」计数不再出现在输入入口，评论数只在评论 Tab 标签 / 评论区标题上展示）
+   *  - **本身不可输入**：点击只负责打开二级输入框并拉起键盘（PuraPily 一级入口语义）；
+   *  - 未登录：同一个触发条显示「登录后参与评论」，点击跳登录页（保持现行为）。
+   */
+  @Builder
+  commentComposerTrigger() {
+    Column() {
+      GlassCapsule({
+        capsuleHeight: COMPOSER_TRIGGER_HEIGHT,
+        capsuleRadius: COMPOSER_TRIGGER_RADIUS,
+        kind: 'composer'
+      }) {
+        Row() {
+          Text(this.composerTriggerLabel())
+            .fontSize(13)
+            .fontColor(Theme.colors().textHint)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1);
+          Text('✎')
+            .fontSize(15)
+            .fontColor(Theme.colors().textHint)
+            .margin({ left: 8 });
+        }
+        .width('100%')
+        .height(COMPOSER_TRIGGER_HEIGHT)
+        .padding({ left: 16, right: 14 })
+        .alignItems(VerticalAlign.Center)
+        .borderRadius(COMPOSER_TRIGGER_RADIUS)
+        .border({ width: Glass.borderWidth(), color: Theme.colors().glassBorder });
+      }
+    }
+    .layoutWeight(1)
+    .height(COMPOSER_TRIGGER_HEIGHT)
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+    .onClick(() => {
+      this.openSecondaryComposer();
+    })
+    .accessibilityText(this.composerTriggerLabel());
+  }
+
+  /** 一级触发条文案：「回复 @xxx…」优先；否则「说点什么…」；未登录「登录后参与评论」 */
+  private composerTriggerLabel(): string {
+    if (!this.loggedIn) {
+      return '登录后参与评论';
+    }
+    if (this.panelReplyName.length > 0) {
+      return '回复 @' + this.panelReplyName + '…';
+    }
+    return '说点什么…';
+  }
+
+  /**
+   * 打开二级评论输入框（写评论 / 回复）：未登录先跳登录页（一级触发条同样文案）。
+   *
+   * 挂载顺序（与 PuraPily 打开 composer 一致）：
+   *  1. 先置 composerOpen 挂载弹层（此时面板停在屏幕下方、遮罩全透明）；
+   *  2. 等一帧（COMPOSER_PANEL_OPEN_DELAY_MS）再 animateTo 滑入 + 遮罩淡入：
+   *     同一帧挂载 + 动画会被首帧布局吞掉（直接出现在展开位）；
+   *  3. 先启键盘轮询、再切手动避让：二级输入框在输入法上方的定位只认 keyboardHeight；
+   *     CommentInputBar 的 autoFocus 随后请求焦点拉起键盘，键盘高度到达后面板从 navBar+4 兜底位
+   *     平滑上移到 keyboardHeight + 8。
+   */
+  private openSecondaryComposer(): void {
+    if (this.disposed) {
+      return;
+    }
+    if (!this.loggedIn) {
+      Router.openLogin();
+      return;
+    }
+    if (this.composerOpen) {
+      return;
+    }
+    this.dismissComposerFocus();
+    this.clearComposerTimers();
+    // 打开瞬间键盘高度通常为 0（autoFocus 还没拉起键盘）；若残留高度 > 0 说明键盘本来就在，
+    // 记成「已见到弹起」，之后归零才能正常关闭。
+    this.composerKeyboardSeen = this.keyboardHeight > 0;
+    this.composerClosing = false;
+    this.composerScrim = 0;
+    this.composerSlide = COMPOSER_PANEL_SLIDE;
+    // 先给材质底板一个默认高度：CommentInputBar 挂载后 onHeightChange 会立刻回传实测的 100
+    this.composerSurfaceHeight = COMPOSER_SECONDARY_HEIGHT;
+    this.startKeyboardPoll();
+    this.setKeyboardAvoidManual(true);
+    this.composerOpen = true;
+    this.composerOpenTimer = setTimeout(() => {
+      this.composerOpenTimer = -1;
+      if (this.disposed || !this.composerOpen || this.composerClosing) {
+        return;
+      }
+      animateTo({ duration: COMPOSER_PANEL_OPEN_MS, curve: Curve.Friction }, () => {
+        this.composerScrim = 1;
+        this.composerSlide = 0;
+      });
+    }, COMPOSER_PANEL_OPEN_DELAY_MS);
+  }
+
+  /**
+   * 关闭二级评论输入框（点遮罩 / 键盘收起 / 发送成功都会走这里）：
+   *  - 先清焦点（键盘随之落下，失焦回调恢复系统避让），再向下滑出 + 遮罩淡出；
+   *  - 动画结束后才真正卸载（composerOpen = false），避免滑出过程被首帧布局截断；
+   *  - 草稿不在这里清空：发送成功由 onComposerPostResult 调 ctrl.clearDraft()，
+   *    失败 / 用户主动关闭时组件卸载、草稿状态自然回收，不会把失败内容清掉再让用户重输。
+   */
+  private closeSecondaryComposer(): void {
+    if (!this.composerOpen || this.composerClosing) {
+      return;
+    }
+    this.composerClosing = true;
+    this.clearComposerTimers();
+    this.composerKeyboardSeen = false;
+    this.dismissComposerFocus();
+    // 键盘本来就没弹起（autoFocus 失败 / 纯外接键盘）时不会有 onBlur 兜底：这里主动恢复系统避让
+    this.composerFocused = false;
+    if (this.keyboardHeight <= 0.5 && this.replyPanelComment === null) {
+      this.setKeyboardAvoidManual(false);
+      this.stopKeyboardPoll();
+    }
+    animateTo({ duration: COMPOSER_PANEL_CLOSE_MS, curve: Curve.Friction }, () => {
+      this.composerScrim = 0;
+      this.composerSlide = COMPOSER_PANEL_SLIDE;
+    });
+    this.composerCloseTimer = setTimeout(() => {
+      this.composerCloseTimer = -1;
+      this.composerOpen = false;
+      this.composerClosing = false;
+      this.composerSlide = 0;
+      this.composerScrim = 0;
+    }, COMPOSER_PANEL_CLOSE_MS + 30);
+  }
+
+  /** 清掉二级评论输入框的滑入 / 收起定时器（先清再设，避免重复定时器叠加回调） */
+  private clearComposerTimers(): void {
+    if (this.composerOpenTimer !== -1) {
+      clearTimeout(this.composerOpenTimer);
+      this.composerOpenTimer = -1;
+    }
+    if (this.composerCloseTimer !== -1) {
+      clearTimeout(this.composerCloseTimer);
+      this.composerCloseTimer = -1;
+    }
   }
 
   /**
@@ -4134,8 +5439,8 @@ export struct VideoPage {
    *
    * 键盘态为**手动避让**（见 `KEYBOARD_MANUAL_AVOID` 与 `setKeyboardAvoidManual`）：
    *  - 键盘收起：navBarHeight + 4（避让系统导航条，与列表底部留白同一档）；
-   *  - 键盘弹起（keyboardHeight > 0）：keyboardHeight + 12 —— 输入条精确抬到输入法上沿，
-   *    再留 12vp 呼吸，保证输入框本体 / 发送按钮完整可见可点；
+   *  - 键盘弹起（keyboardHeight > 0）：keyboardHeight + 12 —— 一级触发条精确抬到输入法上沿，
+   *    再留 12vp 呼吸；二级输入框打开期间一级触发条隐藏，面板自己的间距见 secondaryComposerBottomMargin；
    *  - 若设备上手动避让不可用（setKeyboardAvoidMode 失败），仍保留 navBarHeight + 4 的兜底，
    *    此时由系统默认 OFFSET 避让负责上抬。
    */
@@ -4149,73 +5454,161 @@ export struct VideoPage {
   }
 
   /**
-   * 评论列表底部需要为悬浮输入框留出的高度（vp）：
-   * 输入框高 48 + 8 与最后一条评论的呼吸间距 + 输入框距页面底部的间距（composerBottomMargin）。
-   * 键盘态下间距已包含 keyboardHeight + 12，因此列表底部预留会同步增长，
-   * 最后一条评论能滚到键盘上方而不是被输入框 / 输入法挡住。
+   * 二级评论输入框距 Tab 内容区底部的间距（vp）：
+   *  - 键盘弹起（手动避让 + keyboardHeight > 0）：keyboardHeight + 8 —— 面板精确落在输入法上方，
+   *    留 8vp 呼吸，工具条 / 发布按钮完整可见可点；
+   *  - 键盘还没弹起（打开瞬间 / 外接键盘 / 避让不可用）：navBarHeight + 4 兜底；
+   *  - 键盘高度到达后 margin 从兜底位过渡到键盘上沿（面板随之上移）。
+   */
+  private secondaryComposerBottomMargin(): number {
+    if (KEYBOARD_MANUAL_AVOID && this.keyboardManualMode && this.keyboardHeight > 0) {
+      return this.keyboardHeight + COMPOSER_PANEL_KEYBOARD_GAP;
+    }
+    return this.navBarHeight + 4;
+  }
+
+  /**
+   * 二级评论输入框（材质底板）当前高度（vp）：
+   * 两行编辑区 52 + 工具栏 48 = 100，由 CommentInputBar.onHeightChange 回传；
+   * 还没回传时用 COMPOSER_SECONDARY_HEIGHT 兜底，保证首帧材质底板不会塌成 0。
+   */
+  private secondaryComposerHeight(): number {
+    return this.composerSurfaceHeight > 0 ? this.composerSurfaceHeight : COMPOSER_SECONDARY_HEIGHT;
+  }
+
+  /** 二级输入框底板圆角：100 高面板用 22（PuraPily 输入底板 20~22 档） */
+  private composerRadius(): number {
+    return COMPOSER_RADIUS;
+  }
+
+  /**
+   * 二级输入框材质宿主的重建 key。
+   * GlassCapsule 的 capsuleHeight 是普通成员（父组件重绘不会热更新），高度变化后必须换 key
+   * 重建材质宿主，材质底板才能与内容同高（与作者作品面板的 ForEach key 同一处理）。
+   * 高度由 CommentInputBar 在布局落定后回传（固定 100），不会逐帧变化，所以不会闪烁。
+   */
+  private composerMaterialKey(): string {
+    return 'composer-' + Math.round(this.secondaryComposerHeight());
+  }
+
+  /**
+   * 二级评论输入条 onSend：只把文本交给 CommentSection 提交；
+   * 是否清空草稿 / 关闭弹层由 CommentSection 的 onPostResult（见 onComposerPostResult）决定。
+   */
+  private onComposerSend(text: string): void {
+    this.commentHandle.submit(text);
+  }
+
+  /** CommentSection 发送状态变化：驱动「发送中」禁用 / 按钮转圈（语义与旧实现一致） */
+  private onComposerSendingChange(sending: boolean): void {
+    this.panelSending = sending;
+  }
+
+  /**
+   * CommentSection 发送结果：
+   *  - 成功：清空草稿 + 关闭二级输入框（键盘收起、回到一级触发条），与 PuraPily 发送成功关弹层一致；
+   *  - 失败：**保留草稿、保持二级输入框打开**（用户可直接改完重试，不重新拉键盘）。
+   */
+  private onComposerPostResult(success: boolean): void {
+    if (!success) {
+      return;
+    }
+    this.composerCtrl.clearDraft();
+    this.closeSecondaryComposer();
+  }
+
+  /**
+   * 评论列表底部需要为底部输入区留出的高度（vp）：
+   *  - 二级输入框打开：面板实际高度（100，见 secondaryComposerHeight）+ 间距 + composerBottomMargin；
+   *  - 收起态（一级触发条）：48（COMPOSER_TRIGGER_HEIGHT）+ 8 + composerBottomMargin —— 与 PuraPily
+   *    「一级触发条 48 + 呼吸间距 + 底部避让」的列表留白一致；
+   * 键盘态下 composerBottomMargin 已包含 keyboardHeight + 12，因此列表底部预留会同步增长，
+   * 最后一条评论能滚到键盘上方而不是被输入条 / 输入法挡住。
    * CommentSection 自身还会再加 12 底部 padding。
    */
   commentComposerReservedHeight(): number {
-    return COMPOSER_HEIGHT + 8 + this.composerBottomMargin();
+    const barHeight: number = this.composerOpen ? this.secondaryComposerHeight() : COMPOSER_TRIGGER_HEIGHT;
+    return barHeight + COMPOSER_TRIGGER_GAP + this.composerBottomMargin();
   }
 
   /**
-   * 悬浮评论输入框：左右 12 + 高 48 + 圆角 24（PuraPily 风格，原 56 / 28 收紧）。
-   * 输入框正上方右侧另有独立圆形刷新钮（`commentRefreshButton()`，间距 8、右对齐），
-   * 两者在同一 Column 内一起做键盘避让。
-   *
-   * 层级（Stack，自下而上；尺寸恒为 48 / 圆角 24，不随键盘改变）：
-   *  1. `composerSolidBackdrop()` 保险实底：常驻最底层，但**只在系统沉浸材质不可用时可见**
-   *     （barTint 近不透明 + BAR_BLUR）；材质可渲染时是全透明占位，既不会盖住材质，
-   *     也让「材质没渲染出来的设备/场景」下输入框仍有可读底板。
-   *  2. `composerMaterialBackdrop()` 沉浸材质层：GlassCapsule(capsuleHeight 48 / capsuleRadius 24 /
-   *     kind 'composer')，内部只有空的材质画布、不承载控件；与 Index 悬浮底栏同一条渲染路径
-   *     （Tabs barModifier + CommonModifier.systemMaterial），**键盘收起和弹起都常驻**
-   *     （不再按 keyboardHeight 增删），整层 hitTestBehavior(None)，任何情况下都不挡内容点击。
-   *  3. `composerContent()` 内容层：CommentInputBar（或未登录登录胶囊），zIndex 最高，
-   *     始终可见、可点。
-   *
-   * 键盘弹起为什么不再去掉材质：上一版为了排除「只剩沉浸材质」把键盘态换成实底，
-   * 用户反馈材质消失。真正的根因是控件曾放在材质宿主子树里、被窗口避让后的重新合成盖住；
-   * 现在控件是材质层的**兄弟层**（zIndex 3），结构上排除「背景盖住内容」，
-   * 材质层只剩背景，键盘态保留它不会影响输入框 / 按钮的可见与点击。
-   *
-   * 键盘态变化：输入框聚焦时窗口避让模式切 `KeyboardAvoidMode.NONE`（手动避让），
-   * composerBottomMargin 从 navBarHeight + 4 变成 keyboardHeight + 12，输入条随键盘精确上抬；
-   * 失焦后恢复系统 OFFSET 避让。背景层与内容层都不重建（TextArea / Button 实例稳定，输入中的文字不丢）。
-   * 不参与 Tab 切换动画：输入条常驻最终态（无 opacity/translate 入场），切换 tab 时不会闪一下。
-   *
-   * 命中测试：本 Column 是 commentTab 的 Stack 里最上层节点，整层设为 HitTestMode.Transparent ——
-   * 子节点（输入框 / 排序胶囊 / 刷新钮）照常响应点击，但本层不阻塞兄弟节点，
-   * 「工具行（排序胶囊 + 刷新钮）及其之间的空白」不再挡住下方评论列表的点击 / 滚动。
+   * 二级评论输入框弹层（PuraPily CommentInputBar 弹层的对应物，挂在评论 Tab 的 Stack 内）：
+   *  - 遮罩：铺满评论 Tab 内容区（不盖播放器 / 其它 Tab），点击关闭；透明度随滑入 / 滑出同步；
+   *  - 面板：宽 100%（左右 12 页边距）、圆角 22 材质底板（GlassCapsule + composerMaterialKey），
+   *    内容为 CommentInputBar 二级编辑器模式（autoFocus 拉起键盘）；
+   *  - 位置：底部对齐评论内容区底部，margin = secondaryComposerBottomMargin()（键盘上方 8vp）；
+   *  - 动效：挂在弹层根节点上的 translate 由 composerSlide 驱动（滑入 220ms / 滑出 200ms），
+   *    收起动画结束后才卸载（见 closeSecondaryComposer）；
+   *  - 层级：在评论列表与一级触发条之上、回复面板之下（zIndex 20）。
+   */
+  @Builder
+  secondaryComposerOverlay() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      // 遮罩：铺满评论 Tab 内容区，拦截点击（点击关闭二级输入框）
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(Theme.colors().overlay)
+        .opacity(this.composerScrim)
+        .onClick(() => {
+          this.closeSecondaryComposer();
+        });
+      // 二级输入框面板：材质底板在下、内容层在上；Stack 底部对齐
+      Column() {
+        Stack({ alignContent: Alignment.Bottom }) {
+          // 第 1 层（最底）：保险实底，材质可渲染时全透明（见 composerMaterialReady）
+          this.composerSolidBackdrop();
+          // 第 2 层：沉浸材质层，高度跟随 CommentInputBar.onHeightChange 回传
+          this.composerMaterialBackdrop();
+          // 第 3 层（最顶）：二级编辑器内容，永远在背景之上
+          this.composerContent();
+        }
+        .width('100%');
+      }
+      .width('100%')
+      .padding({ left: Dimens.pagePadding, right: Dimens.pagePadding })
+      .margin({ bottom: this.secondaryComposerBottomMargin() })
+      // 键盘高度变化让 margin 从 navBar+4 兜底位平滑上移到键盘上沿（滑入 / 滑出位移见 translate）
+      .animation({ duration: 160, curve: Curve.Friction })
+      .translate({ x: 0, y: this.composerSlide })
+      .enabled(!this.composerClosing);
+    }
+    .width('100%')
+    .height('100%')
+    // 裁剪到评论区：滑入 / 滑出位移再大也不会画到播放器 / 其它 Tab 上
+    .clip(true)
+    .zIndex(20);
+  }
+
+  /**
+   * 评论 Tab 底部一级触发行（常驻，PuraPily 的「一级入口」）：
+   *  - 一行高 48：左侧一级触发条 layoutWeight(1) + 排序胶囊（108×48）+ 回顶圆钮（48×48），
+   *    三者同高、垂直居中对齐、间距 8；左右 12，底部 composerBottomMargin（navBarHeight + 4 基线）；
+   *  - 触发条 / 排序胶囊 / 回顶圆钮都是 GlassCapsule 沉浸材质 + 1vp 描边，外观与悬浮底栏同档；
+   *  - 二级输入框打开期间整行隐藏（避免双重入口）；收起动画结束后恢复显示；
+   *  - 命中测试：Row 用 HitTestMode.Transparent —— 子节点（触发条 / 两个按钮）照常响应点击，
+   *    但本行不阻塞兄弟节点，控件之间的 8vp 空白不会挡住下方评论列表的点击 / 滚动。
    */
   @Builder
   floatingComposer() {
-    Column() {
-      // 输入框正上方、右侧对齐的独立圆形刷新钮（未登录也显示，点击重新拉列表）
-      this.commentRefreshButton();
-      Stack({ alignContent: Alignment.Center }) {
-        // 第 1 层（最底）：保险实底，材质可渲染时全透明（见 composerMaterialReady）
-        this.composerSolidBackdrop();
-        // 第 2 层：沉浸材质层，键盘收起 / 弹起都常驻
-        this.composerMaterialBackdrop();
-        // 第 3 层（最顶）：输入条内容，永远在背景之上
-        this.composerContent();
-      }
-      .width('100%')
-      .height(COMPOSER_HEIGHT);
+    Row({ space: COMPOSER_TRIGGER_GAP }) {
+      this.commentComposerTrigger();
+      this.commentSortPill();
+      this.commentTopButton();
     }
     .width('100%')
+    .height(COMPOSER_TRIGGER_HEIGHT)
     .padding({ left: Dimens.pagePadding, right: Dimens.pagePadding })
     .margin({ bottom: this.composerBottomMargin() })
-    // Transparent：输入条 / 排序胶囊 / 刷新钮（子节点）照常响应点击，但本 Column 不阻塞兄弟节点，
-    // 因此「排序胶囊 + 刷新钮 + 两者中间的空白」这一条区域不再挡住下方评论列表的点击 / 滚动
-    // （Stack 里本层是最上层节点；保持默认 Default 时会把整条区域的下层手势全部拦截）。
-    .hitTestBehavior(HitTestMode.Transparent);
+    .alignItems(VerticalAlign.Center)
+    // 二级输入框打开期间隐藏一级触发条；160ms 过渡让「面板滑入 → 触发条消失」不突兀
+    .opacity(this.composerOpen ? 0 : 1)
+    .animation({ duration: 160, curve: Curve.Friction })
+    .hitTestBehavior(this.composerOpen ? HitTestMode.None : HitTestMode.Transparent);
   }
 
   /**
-   * 第 1 层（最底）：保险实底，与输入框同尺寸同圆角、命中穿透。
+   * 第 1 层（最底）：保险实底，与二级输入框同尺寸、圆角 22、命中穿透。
    *  - 材质可渲染：全透明 + 不做模糊（纯占位，绝不盖住上方的沉浸材质）；
    *  - 材质不可用：barTint 近不透明 + BAR_BLUR，低版本 / 未开启沉浸光效时也能保证底板可读。
    */
@@ -4223,8 +5616,8 @@ export struct VideoPage {
   composerSolidBackdrop() {
     Row()
       .width('100%')
-      .height(COMPOSER_HEIGHT)
-      .borderRadius(COMPOSER_HEIGHT / 2)
+      .height(this.secondaryComposerHeight())
+      .borderRadius(this.composerRadius())
       .backgroundColor(this.composerMaterialReady ? '#00000000' : Theme.colors().barTint)
       .backgroundBlurStyle(this.composerMaterialReady ? BlurStyle.NONE : Glass.BAR_BLUR)
       .hitTestBehavior(HitTestMode.None)
@@ -4232,85 +5625,77 @@ export struct VideoPage {
   }
 
   /**
-   * 第 2 层：沉浸材质（GlassCapsule / kind 'composer'），键盘收起 / 弹起都常驻。
-   * 尺寸与输入框完全一致（宽 100% / 高 48 / 圆角 24）：外层 Column 显式同尺寸，
-   * 避免材质层比内容层高 / 宽导致错位。
-   * 背景层内部不承载控件（传一个空的 48 高占位作为 content）—— 材质只画背景，
+   * 第 2 层：沉浸材质（GlassCapsule / kind 'composer'），二级输入框挂载期间常驻。
+   * 尺寸与二级编辑器完全一致（宽 100% / 高度 100 / 圆角 22）：外层 Column 显式同尺寸，避免错位。
+   * 背景层内部不承载控件（传一个空的同高占位作为 content）—— 材质只画背景，
    * 控件全部在 `composerContent()` 这个兄弟层里；整层自身命中穿透（子级为空、无可点区域），
-   * 不会挡住上方输入条的点击 / 输入。材质不可用时 GlassCapsule 内部自动回退到
+   * 不会挡住输入框的点击 / 输入。材质不可用时 GlassCapsule 内部自动回退到
    * chipTint + CHIP_BLUR + 描边，最底层还有 `composerSolidBackdrop()` 兜底，保证底板可读。
+   * GlassCapsule 的 capsuleHeight 是普通成员（父页重绘不热更新），因此用
+   * `composerMaterialKey()`（高度取整）作 ForEach key：高度变化时重建材质宿主，
+   * 内容层（TextArea/Button）是兄弟节点、实例稳定，输入中的文字不会丢。
    */
   @Builder
   composerMaterialBackdrop() {
     Column() {
-      GlassCapsule({ capsuleHeight: COMPOSER_HEIGHT, capsuleRadius: COMPOSER_HEIGHT / 2, kind: 'composer' }) {
-        Column()
-          .width('100%')
-          .height(COMPOSER_HEIGHT)
-          // 描边：与 commentSortPill 同口径的 1vp glassBorder（浅色 = 灰色细边，深色 = 半透明白边），
-          // 画在沉浸材质之上、输入内容之下；圆角与胶囊一致（COMPOSER_HEIGHT / 2），避免描边在圆角处被裁切。
-          .borderRadius(COMPOSER_HEIGHT / 2)
-          .border({ width: Glass.borderWidth(), color: Theme.colors().glassBorder })
-          .backgroundColor(Color.Transparent)
-          .hitTestBehavior(HitTestMode.None);
-      }
+      ForEach([this.composerMaterialKey()], (materialKey: string) => {
+        GlassCapsule({
+          capsuleHeight: this.secondaryComposerHeight(),
+          capsuleRadius: this.composerRadius(),
+          kind: 'composer'
+        }) {
+          Column()
+            .width('100%')
+            .height(this.secondaryComposerHeight())
+            // 描边：与 commentSortPill 同口径的 1vp glassBorder（浅色 = 灰色细边，深色 = 半透明白边），
+            // 画在沉浸材质之上、输入内容之下；圆角与材质底板一致，避免描边在圆角处被裁切。
+            .borderRadius(this.composerRadius())
+            .border({ width: Glass.borderWidth(), color: Theme.colors().glassBorder })
+            .backgroundColor(Color.Transparent)
+            .hitTestBehavior(HitTestMode.None);
+        }
+      }, (materialKey: string) => materialKey);
     }
     .width('100%')
-    .height(COMPOSER_HEIGHT)
+    .height(this.secondaryComposerHeight())
     .hitTestBehavior(HitTestMode.None)
     .zIndex(1);
   }
 
-  /** 第 3 层：输入条真正的内容（登录态：输入框 + 发送 + 取消回复；未登录：登录引导胶囊） */
+  /**
+   * 第 3 层：二级输入框真正的内容 —— CommentInputBar 二级编辑器模式：
+   * 两行编辑区（maxLines 4 框内滚动）+ 48 高工具栏（回复 chip + 发布按钮）；
+   * autoFocus=true 挂载即拉起键盘；高度固定 100，通过 onHeightChange 回传父页同步材质底板。
+   */
   @Builder
   composerContent() {
-    Column() {
-      if (this.loggedIn) {
-        CommentInputBar({
-          placeholder: this.panelReplyName.length > 0 ? ('回复 @' + this.panelReplyName + '…') : '说点什么…',
-          replyToName: this.panelReplyName,
-          sending: this.panelSending,
-          material: true,
-          // 评论数已移到「评论」tab 标签上，输入胶囊里不再显示，避免重复
-          commentCount: 0,
-          countLabel: '',
-          onFocusChange: (focused: boolean) => {
-            this.onComposerFocusChange(focused);
-          },
-          onSend: (text: string) => {
-            this.commentHandle.submit(text);
-          },
-          onCancelReply: () => {
-            this.commentHandle.cancelReply();
-          }
-        });
-      } else {
-        Row() {
-          Text('登录后参与评论')
-            .fontSize(Dimens.captionSize)
-            .fontColor(Theme.colors().textSecondary)
-            .layoutWeight(1);
-          Button('去登录')
-            .fontSize(12)
-            .height(32)
-            .borderRadius(16)
-            .backgroundColor(Theme.colors().primary)
-            .fontColor(Theme.colors().onPrimary)
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-            .onClick(() => {
-              Router.openLogin();
-            });
+    CommentInputBar({
+      placeholder: this.panelReplyName.length > 0 ? ('回复 @' + this.panelReplyName + '…') : '说点什么…',
+      replyToName: this.panelReplyName,
+      sending: this.panelSending,
+      material: true,
+      autoFocus: true,
+      // 评论数不在输入入口展示（只在评论 Tab 标签 / 评论区标题上）：commentCount / countLabel
+      // 不再传值，工具栏左侧只剩回复 chip，无回复目标时留空
+      ctrl: this.composerCtrl,
+      onFocusChange: (focused: boolean) => {
+        this.onComposerFocusChange(focused);
+      },
+      onSend: (text: string) => {
+        this.onComposerSend(text);
+      },
+      onCancelReply: () => {
+        this.commentHandle.cancelReply();
+      },
+      onHeightChange: (height: number) => {
+        if (height > 0 && Math.abs(height - this.composerSurfaceHeight) > 0.5) {
+          this.composerSurfaceHeight = height;
         }
-        .width('100%')
-        .height('100%')
-        .padding({ left: 16, right: 8 })
-        .alignItems(VerticalAlign.Center);
       }
-    }
-    .width('100%')
-    .height(COMPOSER_HEIGHT)
-    // 内容层永远盖在背景层之上：即使材质宿主重新合成，也不会遮住输入框 / 按钮
-    .zIndex(3);
+    })
+      .width('100%')
+      // 内容层永远盖在背景层之上：即使材质宿主重新合成，也不会遮住输入框 / 按钮
+      .zIndex(3);
   }
 
   // ---------------------------------------------------------------------------
@@ -4526,10 +5911,15 @@ export struct VideoPage {
         this.authorWorksPanelOverlay();
       }
 
-      // 「回复」二级面板：层级与作者作品面板同级（根 Stack 末尾）
-      if (this.replyPanelComment !== null) {
-        this.replyPanelOverlay();
+      // 系列视频「全部」二级面板：与作者作品面板同款（全屏遮罩 + 居中沉浸材质网格）。
+      // 刻意挂在作者作品面板**之后**：同为 zIndex 30 时后挂的在上层，与 onExitVideoPanelTick 的
+      // 「回复 → 系列 → 作者作品」逐层关闭顺序严格对应（实际两者不会同时打开，这里只是把层级写实）。
+      if (this.seriesPanelOpen) {
+        this.seriesPanelOverlay();
       }
+
+      // 「回复」二级面板**不在这里**：它只覆盖评论 Tab 内容区，挂在 commentTab() 的 Stack 内
+      // （见 commentTab 第 3 层），避免盖住播放器 / 简介 / 相关推荐 Tab。
     }
     .width('100%')
     .height('100%')

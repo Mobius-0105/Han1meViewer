@@ -34,7 +34,8 @@ import {
   parsePlaylistsPage,
   parseUserAccount,
   parsePreviewPage,
-  extractCsrfFromLoginPage
+  extractCsrfFromLoginPage,
+  extractCsrfTokenFromHtml
 } from '../../core/parser/HanimeParser';
 import {
   parseComments,
@@ -99,6 +100,18 @@ const LOGIN_FORM_ACTION: RegExp = /<form[^>]*action\s*=\s*["'][^"']*\/login/i;
 const LOGIN_SESSION_COOKIE: string = 'hanime1_session';
 
 /**
+ * 主动拉取 CSRF token 时附加的缓存击穿参数。
+ *
+ * HttpClient 的 GET 使用系统 HTTP 缓存（usingCache=true）。登录后如果直接 GET 首页 /
+ * watch 页，可能命中登录前缓存下来的旧 HTML、拿到旧会话的 token —— 这正是
+ * 「登录后点收藏仍 419」的隐患。带一个随请求变化的 query 参数即可让缓存键变化。
+ */
+const CSRF_SYNC_QUERY: string = 'csrf_sync';
+
+/** CookieStore 里 Laravel 的 CSRF cookie 名（小写比较；HTTP 头里通常写作 XSRF-TOKEN） */
+const XSRF_COOKIE_NAME: string = 'xsrf-token';
+
+/**
  * 账号密码登录被站点明确拒绝（邮箱/密码错误，或 POST 被 401/419/422 拒绝、
  * 或响应体仍是登录表单）。LoginPage 据此显示「账号或密码错误」，
  * 与「站点未确认登录状态」（LoginExpiredError）区分开。
@@ -145,6 +158,14 @@ export class HanimeApi {
   /** 是否启用备用媒体 CDN（对应 Android Preferences.useBackupMediaCdn） */
   private backupCdn: boolean = false;
   private client: HttpClient = HttpClient.getInstance();
+  /**
+   * 最近一次从站点页面 / XSRF-TOKEN cookie 拿到的 CSRF token。
+   *
+   * 对应上游 `AppViewModel.csrfToken`（全局唯一，首页 / 视频页解析到就更新）：
+   * 详情页可能是在登录前拉的，页面里带的是旧会话 token；写操作在调用方 token 为空时
+   * 用这里最近一次解析到的 token，避免老带着旧 token 打站点。
+   */
+  private csrfTokenCache: string = '';
 
   private constructor() {
   }
@@ -164,6 +185,55 @@ export class HanimeApi {
     this.userAgent = userAgent.trim().length > 0 ? userAgent.trim() : DEFAULT_USER_AGENT;
     this.backupCdn = backupCdn;
     this.client.setUserAgent(this.userAgent);
+    // 换站点 / 换 UA 后旧会话的 CSRF token 不再可信，清空缓存等下一次页面解析重新写入
+    this.csrfTokenCache = '';
+  }
+
+  /** 最近一次解析到的 CSRF token（无则 ''；写操作内部会自动使用它） */
+  getCsrfToken(): string {
+    return this.csrfTokenCache;
+  }
+
+  /**
+   * 清空 CSRF token 缓存：退出登录 / 会话失效 / 重新登录时调用，
+   * 避免把上一个会话的 token 带到新会话里。
+   */
+  clearCsrfToken(): void {
+    this.csrfTokenCache = '';
+  }
+
+  /**
+   * 主动获取「当前会话」的 CSRF token（对齐上游「每次页面解析都拿最新 token」的语义）。
+   *
+   * 流程：
+   *  1) GET 当前站点首页（无 videoCode）或 `watch?v=<videoCode>`（带现有 cookie / UA），
+   *     附加 csrf_sync 参数绕过 HTTP 缓存；
+   *  2) 从 HTML 解析 `input[name=_token].value`，没有则取 `meta[name=csrf-token].content`；
+   *  3) 解析失败（网络 / Cloudflare / 站点改版）时回退读取 CookieStore 里的
+   *     `XSRF-TOKEN` cookie（Laravel 会 URL encode，这里 decode）；
+   *  4) 成功拿到的 token 顺手写入内部缓存，后续写操作缺省使用。
+   *
+   * 本方法不抛异常：失败返回 ''，由调用方决定提示 / 重试（登录成功后的预热调用尤其不能被它打断）。
+   *
+   * @param videoCode 详情页 v 号；为空时拉站点首页
+   */
+  async fetchCsrfToken(videoCode?: string): Promise<string> {
+    const code: string = videoCode !== undefined ? videoCode.trim() : '';
+    try {
+      const url: string = this.csrfProbeUrl(code);
+      const result: HttpResult = await this.client.get(url, this.htmlHeaders());
+      if (this.isSuccessCode(result.code)) {
+        const token: string = extractCsrfTokenFromHtml(result.body);
+        if (token.length > 0) {
+          this.rememberCsrfToken(token);
+          return token;
+        }
+      }
+    } catch (rawError) {
+      // 网络 / Cloudflare 等失败：静默回退到 XSRF-TOKEN cookie；
+      // 写操作失败时由 VideoPage / 登录页决定提示，这里不制造额外错误。
+    }
+    return this.csrfTokenFromCookie();
   }
 
   // ---------------------------------------------------------------------------
@@ -175,7 +245,9 @@ export class HanimeApi {
     try {
       const result: HttpResult = await this.client.get(this.baseUrl, this.htmlHeaders());
       const html: string = this.htmlBody(result);
-      return parseHomePage(html, this.baseUrl);
+      const page: HomePage = parseHomePage(html, this.baseUrl);
+      this.rememberCsrfToken(page.csrfToken);
+      return page;
     } catch (rawError) {
       const error: Error = rawError as Error;
       throw this.parseErrorOf(error);
@@ -217,7 +289,9 @@ export class HanimeApi {
       const url: string = buildWatchUrl(this.baseUrl, videoCode);
       const result: HttpResult = await this.client.get(url, this.htmlHeaders());
       const html: string = this.htmlBody(result);
-      return parseVideoPage(html, this.baseUrl, videoCode);
+      const video: HanimeVideo = parseVideoPage(html, this.baseUrl, videoCode);
+      this.rememberCsrfToken(video.csrfToken);
+      return video;
     } catch (rawError) {
       const error: Error = rawError as Error;
       throw this.parseErrorOf(error);
@@ -342,6 +416,7 @@ export class HanimeApi {
     if (token.length === 0) {
       throw new ParseError('登录页未找到 CSRF 令牌，站点可能已改版；可改用「网页登录」');
     }
+    this.rememberCsrfToken(token);
 
     // 2) POST /login：表单字段与 Android HanimeBaseService.login 保持一致
     const form: Record<string, string> = {};
@@ -475,10 +550,9 @@ export class HanimeApi {
       const url: string = buildCommentsUrl(this.baseUrl, COMMENT_TYPE_VIDEO, videoCode, safeOffset);
       const result: HttpResult = await this.client.get(url, this.jsonHeaders());
       const body: string = this.jsonBody(result);
-      if (safeOffset > 0) {
-        return parseCommentsPage(body);
-      }
-      return parseComments(body);
+      const comments: VideoComments = safeOffset > 0 ? parseCommentsPage(body) : parseComments(body);
+      this.rememberCsrfToken(comments.csrfToken);
+      return comments;
     } catch (rawError) {
       const error: Error = rawError as Error;
       throw this.parseErrorOf(error);
@@ -491,7 +565,9 @@ export class HanimeApi {
       const url: string = buildRepliesUrl(this.baseUrl, commentId);
       const result: HttpResult = await this.client.get(url, this.jsonHeaders());
       const body: string = this.jsonBody(result);
-      return parseReplies(body);
+      const comments: VideoComments = parseReplies(body);
+      this.rememberCsrfToken(comments.csrfToken);
+      return comments;
     } catch (rawError) {
       const error: Error = rawError as Error;
       throw this.parseErrorOf(error);
@@ -509,15 +585,16 @@ export class HanimeApi {
     token: string
   ): Promise<PostCommentResult> {
     try {
+      const csrf: string = await this.resolveCsrfToken(token);
       const form: Record<string, string> = {};
-      form['_token'] = token;
+      form['_token'] = csrf;
       form['comment-user-id'] = currentUserId;
       form['comment-type'] = COMMENT_TYPE_VIDEO;
       form['comment-foreign-id'] = targetId;
       form['comment-text'] = text;
       form['comment-count'] = '1';
       const url: string = this.baseUrl + 'createComment';
-      const result: HttpResult = await this.client.postForm(url, form, this.csrfHeaders(token));
+      const result: HttpResult = await this.client.postForm(url, form, this.csrfHeaders(csrf));
       const body: string = this.jsonBody(result);
       return parsePostComment(body);
     } catch (rawError) {
@@ -529,12 +606,13 @@ export class HanimeApi {
   /** POST `/replyComment` */
   async postReply(commentId: string, text: string, token: string): Promise<PostCommentResult> {
     try {
+      const csrf: string = await this.resolveCsrfToken(token);
       const form: Record<string, string> = {};
-      form['_token'] = token;
+      form['_token'] = csrf;
       form['reply-comment-id'] = commentId;
       form['reply-comment-text'] = text;
       const url: string = this.baseUrl + 'replyComment';
-      const result: HttpResult = await this.client.postForm(url, form, this.csrfHeaders(token));
+      const result: HttpResult = await this.client.postForm(url, form, this.csrfHeaders(csrf));
       const body: string = this.jsonBody(result);
       return parsePostReply(body);
     } catch (rawError) {
@@ -555,8 +633,9 @@ export class HanimeApi {
     unlikeStatus: boolean
   ): Promise<void> {
     try {
+      const csrf: string = await this.resolveCsrfToken(token);
       const form: Record<string, string> = {};
-      form['_token'] = token;
+      form['_token'] = csrf;
       form['foreign_type'] = type;
       form['foreign_id'] = foreignId;
       form['is_positive'] = isPositive ? '1' : '0';
@@ -565,7 +644,7 @@ export class HanimeApi {
       form['like-comment-status'] = likeStatus ? '1' : '0';
       form['unlike-comment-status'] = unlikeStatus ? '1' : '0';
       const url: string = this.baseUrl + 'commentLike';
-      const result: HttpResult = await this.client.postForm(url, form, this.csrfHeaders(token));
+      const result: HttpResult = await this.client.postForm(url, form, this.csrfHeaders(csrf));
       this.assertPostOk(result);
     } catch (rawError) {
       const error: Error = rawError as Error;
@@ -580,14 +659,15 @@ export class HanimeApi {
   /** POST `/like`：收藏（cancel=false）/ 取消收藏（cancel=true） */
   async favVideo(videoCode: string, cancel: boolean, userId: string, token: string): Promise<void> {
     try {
+      const csrf: string = await this.resolveCsrfToken(token);
       const form: Record<string, string> = {};
       form['like-foreign-id'] = videoCode;
       form['like-status'] = cancel ? '1' : '';
-      form['_token'] = token;
+      form['_token'] = csrf;
       form['like-user-id'] = userId;
       form['like-is-positive'] = '1';
       const url: string = this.baseUrl + 'like';
-      const result: HttpResult = await this.client.postForm(url, form, this.csrfHeaders(token));
+      const result: HttpResult = await this.client.postForm(url, form, this.csrfHeaders(csrf));
       this.assertPostOk(result);
     } catch (rawError) {
       const error: Error = rawError as Error;
@@ -607,13 +687,14 @@ export class HanimeApi {
    */
   async subscribeArtist(userId: string, artistId: string, subscribed: boolean, token: string): Promise<void> {
     try {
+      const csrf: string = await this.resolveCsrfToken(token);
       const form: Record<string, string> = {};
-      form['_token'] = token;
+      form['_token'] = csrf;
       form['subscribe-user-id'] = userId;
       form['subscribe-artist-id'] = artistId;
       form['subscribe-status'] = subscribed ? '1' : '';
       const url: string = this.baseUrl + 'subscribe';
-      const result: HttpResult = await this.client.postForm(url, form, this.csrfHeaders(token));
+      const result: HttpResult = await this.client.postForm(url, form, this.csrfHeaders(csrf));
       this.assertPostOk(result);
     } catch (rawError) {
       const error: Error = rawError as Error;
@@ -633,6 +714,7 @@ export class HanimeApi {
     token: string
   ): Promise<void> {
     try {
+      const csrf: string = await this.resolveCsrfToken(token);
       const form: Record<string, string> = {};
       form['like-foreign-id'] = videoCode;
       form['like-is-positive'] = positive ? '1' : '0';
@@ -640,10 +722,10 @@ export class HanimeApi {
       form['unlike-status'] = unlikeStatus ? '1' : '';
       form['likes-count'] = '' + likesCount;
       form['unlikes-count'] = '' + unlikesCount;
-      form['_token'] = token;
+      form['_token'] = csrf;
       form['like-user-id'] = userId;
       const url: string = this.baseUrl + 'like';
-      const result: HttpResult = await this.client.postForm(url, form, this.csrfHeaders(token));
+      const result: HttpResult = await this.client.postForm(url, form, this.csrfHeaders(csrf));
       this.assertPostOk(result);
     } catch (rawError) {
       const error: Error = rawError as Error;
@@ -672,14 +754,15 @@ export class HanimeApi {
     reason: string
   ): Promise<void> {
     try {
+      const csrf: string = await this.resolveCsrfToken(token);
       const form: Record<string, string> = {};
-      form['_token'] = token;
+      form['_token'] = csrf;
       form['redirect-url'] = redirectUrl;
       form['reportable-id'] = reportableId;
       form['reportable-type'] = reportableType;
       form['reason'] = reason;
       const url: string = this.baseUrl + 'user/' + encodeURIComponent(userId) + '/report';
-      const result: HttpResult = await this.client.postForm(url, form, this.csrfHeaders(token));
+      const result: HttpResult = await this.client.postForm(url, form, this.csrfHeaders(csrf));
       this.assertPostOk(result);
     } catch (rawError) {
       const error: Error = rawError as Error;
@@ -697,7 +780,9 @@ export class HanimeApi {
       const url: string = buildUserListUrl(this.baseUrl, userId, type, page);
       const result: HttpResult = await this.client.get(url, this.htmlHeaders());
       const html: string = this.loginRequiredHtml(result);
-      return parseMyListPage(html, this.baseUrl);
+      const pageData: MyListPage = parseMyListPage(html, this.baseUrl);
+      this.rememberCsrfToken(pageData.csrfToken);
+      return pageData;
     } catch (rawError) {
       const error: Error = rawError as Error;
       throw this.parseErrorOf(error);
@@ -710,7 +795,9 @@ export class HanimeApi {
       const url: string = buildPlaylistsUrl(this.baseUrl, userId, page);
       const result: HttpResult = await this.client.get(url, this.htmlHeaders());
       const html: string = this.loginRequiredHtml(result);
-      return parsePlaylistsPage(html, this.baseUrl);
+      const pageData: PlaylistsPage = parsePlaylistsPage(html, this.baseUrl);
+      this.rememberCsrfToken(pageData.csrfToken);
+      return pageData;
     } catch (rawError) {
       const error: Error = rawError as Error;
       throw this.parseErrorOf(error);
@@ -723,7 +810,9 @@ export class HanimeApi {
       const url: string = buildPlaylistUrl(this.baseUrl, listCode, page);
       const result: HttpResult = await this.client.get(url, this.htmlHeaders());
       const html: string = this.loginRequiredHtml(result);
-      return parseMyListPage(html, this.baseUrl);
+      const pageData: MyListPage = parseMyListPage(html, this.baseUrl);
+      this.rememberCsrfToken(pageData.csrfToken);
+      return pageData;
     } catch (rawError) {
       const error: Error = rawError as Error;
       throw this.parseErrorOf(error);
@@ -736,7 +825,9 @@ export class HanimeApi {
       const url: string = buildUserHistoryUrl(this.baseUrl, userId, sort, page);
       const result: HttpResult = await this.client.get(url, this.htmlHeaders());
       const html: string = this.loginRequiredHtml(result);
-      return parseMyListPage(html, this.baseUrl);
+      const pageData: MyListPage = parseMyListPage(html, this.baseUrl);
+      this.rememberCsrfToken(pageData.csrfToken);
+      return pageData;
     } catch (rawError) {
       const error: Error = rawError as Error;
       throw this.parseErrorOf(error);
@@ -749,7 +840,9 @@ export class HanimeApi {
       const url: string = buildUserAccountUrl(this.baseUrl, userId);
       const result: HttpResult = await this.client.get(url, this.htmlHeaders());
       const html: string = this.loginRequiredHtml(result);
-      return parseUserAccount(html, this.baseUrl);
+      const account: UserAccount = parseUserAccount(html, this.baseUrl);
+      this.rememberCsrfToken(account.csrfToken);
+      return account;
     } catch (rawError) {
       const error: Error = rawError as Error;
       throw this.parseErrorOf(error);
@@ -762,7 +855,9 @@ export class HanimeApi {
       const url: string = this.baseUrl + 'login';
       const result: HttpResult = await this.client.get(url, this.htmlHeaders());
       const html: string = this.htmlBody(result);
-      return extractCsrfFromLoginPage(html);
+      const token: string = extractCsrfFromLoginPage(html);
+      this.rememberCsrfToken(token);
+      return token;
     } catch (rawError) {
       const error: Error = rawError as Error;
       throw this.parseErrorOf(error);
@@ -781,13 +876,14 @@ export class HanimeApi {
     token: string
   ): Promise<void> {
     try {
+      const csrf: string = await this.resolveCsrfToken(token);
       const form: Record<string, string> = {};
-      form['_token'] = token;
+      form['_token'] = csrf;
       form['create-playlist-video-id'] = videoCode;
       form['playlist-title'] = title;
       form['playlist-description'] = description;
       const url: string = this.baseUrl + 'createPlaylist';
-      const result: HttpResult = await this.client.postForm(url, form, this.csrfHeaders(token));
+      const result: HttpResult = await this.client.postForm(url, form, this.csrfHeaders(csrf));
       if (result.code !== HTTP_500) {
         this.assertPostOk(result);
       }
@@ -806,16 +902,17 @@ export class HanimeApi {
     token: string
   ): Promise<void> {
     try {
+      const csrf: string = await this.resolveCsrfToken(token);
       const form: Record<string, string> = {};
       form['playlist-title'] = title;
       form['playlist-description'] = description;
-      form['_token'] = token;
+      form['_token'] = csrf;
       form['_method'] = 'PUT';
       if (deletePlaylist) {
         form['playlist-delete'] = 'on';
       }
       const url: string = this.baseUrl + 'playlist/' + encodeURIComponent(listCode);
-      const result: HttpResult = await this.client.postForm(url, form, this.csrfHeaders(token));
+      const result: HttpResult = await this.client.postForm(url, form, this.csrfHeaders(csrf));
       assertOrThrow(result, true);
     } catch (rawError) {
       const error: Error = rawError as Error;
@@ -831,14 +928,15 @@ export class HanimeApi {
     token: string
   ): Promise<void> {
     try {
+      const csrf: string = await this.resolveCsrfToken(token);
       const form: Record<string, string> = {};
-      form['_token'] = token;
+      form['_token'] = csrf;
       form['input_id'] = listCode;
       form['video_id'] = videoCode;
       form['is_checked'] = isChecked ? 'true' : 'false';
       form['user_id'] = '';
       const url: string = this.baseUrl + 'save';
-      const result: HttpResult = await this.client.postForm(url, form, this.csrfHeaders(token));
+      const result: HttpResult = await this.client.postForm(url, form, this.csrfHeaders(csrf));
       this.assertPostOk(result);
     } catch (rawError) {
       const error: Error = rawError as Error;
@@ -849,11 +947,12 @@ export class HanimeApi {
   /** DELETE `user/tab-item/{videoCode}` + form(tab=histories) */
   async deleteHistory(videoCode: string, token: string): Promise<void> {
     try {
+      const csrf: string = await this.resolveCsrfToken(token);
       const form: Record<string, string> = {};
-      form['_token'] = token;
+      form['_token'] = csrf;
       form['tab'] = 'histories';
       const url: string = this.baseUrl + 'user/tab-item/' + encodeURIComponent(videoCode);
-      const result: HttpResult = await this.client.deleteForm(url, form, this.csrfHeaders(token));
+      const result: HttpResult = await this.client.deleteForm(url, form, this.csrfHeaders(csrf));
       this.assertPostOk(result);
     } catch (rawError) {
       const error: Error = rawError as Error;
@@ -864,9 +963,10 @@ export class HanimeApi {
   /** DELETE `playlist/items/{itemId}`（JSON 响应，删除"我的清单"里的条目） */
   async deleteMyListItem(itemId: string, token: string): Promise<void> {
     try {
+      const csrf: string = await this.resolveCsrfToken(token);
       const headers: Record<string, string> = this.jsonHeaders();
-      if (token.length > 0) {
-        headers['X-CSRF-TOKEN'] = token;
+      if (csrf.length > 0) {
+        headers['X-CSRF-TOKEN'] = csrf;
       }
       const url: string = this.baseUrl + 'playlist/items/' + encodeURIComponent(itemId);
       const result: HttpResult = await this.client.deleteForm(url, {}, headers);
@@ -878,8 +978,82 @@ export class HanimeApi {
   }
 
   // ---------------------------------------------------------------------------
-  // 内部工具
+  // 内部工具：CSRF token（缓存 / 主动拉取 / cookie 回退）+ 请求头 + 响应解析
   // ---------------------------------------------------------------------------
+
+  /** 记录最近一次解析到的 token（空串忽略：页面被 Cloudflare 拦截时不会有 token） */
+  private rememberCsrfToken(token: string): void {
+    const value: string = token.trim();
+    if (value.length > 0) {
+      this.csrfTokenCache = value;
+    }
+  }
+
+  /**
+   * 写操作的 token 解析（所有 POST/DELETE 表单在拼 form 前都会先过这里）：
+   *  1) 调用方显式传了 token（来自当前页面解析）→ 直接用；
+   *  2) 没传 → 用最近一次解析到的缓存 token（对齐上游 `AppViewModel.csrfToken` 全局值）；
+   *  3) 缓存也没有 → `fetchCsrfToken()` 主动拉一次，失败再回退 XSRF-TOKEN cookie。
+   *
+   * 注意：显式 token 不回写缓存 —— 它来自页面解析时已经写过了，这里再写反而可能用
+   * 「登录前详情页的旧 token」覆盖刚预热的新 token（缓存只信 HanimeApi 自己解析的结果）。
+   */
+  private async resolveCsrfToken(token: string): Promise<string> {
+    const explicit: string = token.trim();
+    if (explicit.length > 0) {
+      return explicit;
+    }
+    if (this.csrfTokenCache.length > 0) {
+      return this.csrfTokenCache;
+    }
+    return this.fetchCsrfToken();
+  }
+
+  /** 主动拉 token 的探测地址：优先详情页（同一会话下与写操作同源），否则首页 */
+  private csrfProbeUrl(videoCode: string): string {
+    const base: string = videoCode.length > 0
+      ? buildWatchUrl(this.baseUrl, videoCode)
+      : this.baseUrl;
+    const separator: string = base.indexOf('?') >= 0 ? '&' : '?';
+    return base + separator + CSRF_SYNC_QUERY + '=' + Date.now().toString();
+  }
+
+  /**
+   * 解析失败时的兜底：读 CookieStore 里的 `XSRF-TOKEN` cookie。
+   * Laravel 会把该值 percent-encode，需要 decode；解码失败按原文使用。
+   */
+  private csrfTokenFromCookie(): string {
+    try {
+      const header: string = CookieStore.getInstance().getCookieHeader(this.baseUrl);
+      const cookies: ParsedSetCookie[] = parseCookieString(header);
+      for (let i: number = 0; i < cookies.length; i++) {
+        if (cookies[i].name.toLowerCase() !== XSRF_COOKIE_NAME) {
+          continue;
+        }
+        const decoded: string = this.decodeCookieValue(cookies[i].value);
+        if (decoded.length > 0) {
+          this.rememberCsrfToken(decoded);
+        }
+        return decoded;
+      }
+    } catch (rawError) {
+      // cookie 读取失败不阻断：返回空串，由写操作按会话失效处理
+    }
+    return '';
+  }
+
+  /** URL decode 一个 cookie 值；不是合法 percent-encoding 时原样返回 */
+  private decodeCookieValue(value: string): string {
+    const raw: string = value.trim();
+    if (raw.length === 0) {
+      return '';
+    }
+    try {
+      return decodeURIComponent(raw);
+    } catch (rawError) {
+      return raw;
+    }
+  }
 
   private htmlHeaders(): Record<string, string> {
     const headers: Record<string, string> = {};
@@ -903,10 +1077,14 @@ export class HanimeApi {
     return headers;
   }
 
-  /** HTML 响应：状态判定 + 备用 CDN 替换 */
+  /** HTML 响应：状态判定 + 备用 CDN 替换 + 顺手刷新 CSRF token 缓存 */
   private htmlBody(result: HttpResult): string {
     const body: string = guardHtml(result);
-    return replaceBackupMediaCdn(body, this.backupCdn);
+    const html: string = replaceBackupMediaCdn(body, this.backupCdn);
+    // 对齐上游「每次页面解析都更新全局 csrfToken」：任意 HTML 页面带的 token 都写进缓存，
+    // 这样详情页是登录前拉的、页面 token 旧了时，写操作仍有当前会话 token 兜底。
+    this.rememberCsrfToken(extractCsrfTokenFromHtml(html));
+    return html;
   }
 
   /** 需要登录态的 HTML 页面：额外识别"被重定向到登录页"的情况 */
@@ -1015,7 +1193,9 @@ export class HanimeApi {
       return null;
     }
     try {
-      return parseHomePage(result.body, this.baseUrl);
+      const home: HomePage = parseHomePage(result.body, this.baseUrl);
+      this.rememberCsrfToken(home.csrfToken);
+      return home;
     } catch (rawError) {
       return null;
     }

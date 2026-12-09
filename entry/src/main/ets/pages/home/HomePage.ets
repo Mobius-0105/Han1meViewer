@@ -22,7 +22,9 @@
  *  - 搜索胶囊通过 Router.openSearch('') push 独立的搜索页（搜索已从底部 Tab 移除）；
  *  - 下拉刷新、Cloudflare 网页验证自动重试、「去验证 / 网页确认 / 换个域名重试」、账号同步；
  *  - 分区「更多」与「查看更多」都调用 Router.openSearchResult(分区标题)，
- *    由 SearchResultPage 把标题还原成站点搜索参数。
+ *    由 SearchResultPage 把标题还原成站点搜索参数；
+ *  - 分区「更多」的可点热区 44 高 / 至少 64 宽（可视仍是小胶囊）：按下 LIGHT 0.95 缩放 + chipTint 底色，
+ *    跳转逻辑不变（见 RailMoreButton）。
  */
 
 import { HanimeApi } from '../../logic/net/HanimeApi';
@@ -35,7 +37,7 @@ import { Glass } from '../../common/Glass';
 import { Router, CF_VERIFY_TICK_KEY } from '../../common/Router';
 import { SiteSwitcher } from '../../common/SiteSwitcher';
 import { Toast } from '../../common/Toast';
-import { EmptyView, ErrorView, LoadingView, SectionHeader, VideoCard, TOP_CONTROL_SIZE } from '../../components/common/Widgets';
+import { EmptyView, ErrorView, LoadingView, VideoCard, TOP_CONTROL_SIZE } from '../../components/common/Widgets';
 import { MaterialSurface } from '../../components/common/MaterialSurface';
 import { GlassCapsule } from '../../components/common/GlassCapsule';
 import { EmptyRefreshHeader, PullRefreshHeader } from '../../components/common/PullRefreshHeader';
@@ -74,6 +76,35 @@ const RAIL_HEIGHT: number = 176;
 const RAIL_ITEM_LIMIT: number = 8;
 /** 横向分区行最多保留几个（不要堆满整页）。 */
 const RAIL_LIMIT: number = 3;
+/**
+ * 分区行垂直间距（首页紧凑化：各分区之间的上下留白整体收紧，但不贴住）。
+ *
+ * 收窄前 → 收窄后（vp）：
+ *  - 分区标题行内边距 top 14 → 8、bottom 8 → 4（首页专用 railHeader，不改公共 SectionHeader）；
+ *  - 分区行外层 padding top/bottom 4/4 → 2/2；
+ *  - 轮播 ListItem 底部 6 → 2（轮播与第一个分区同步收紧）。
+ * 结果：轮播→第一分区标题 24 → 12、分区卡片行→下一分区标题 22 → 12、标题→卡片 8 → 4。
+ * 卡片尺寸（RAIL_CARD_WIDTH / RAIL_HEIGHT）与横向间距（space 12）保持不变。
+ */
+const SECTION_TITLE_PADDING_TOP: number = 8;
+const SECTION_TITLE_PADDING_BOTTOM: number = 4;
+const SECTION_RAIL_PADDING_TOP: number = 2;
+const SECTION_RAIL_PADDING_BOTTOM: number = 2;
+const HERO_PADDING_BOTTOM: number = 2;
+/**
+ * 分区标题行右侧「更多」的触控热区与可视胶囊尺寸。
+ *
+ * 改造前只有文字本身（约 22×24）可点，标题行又窄，手指很容易点空 —— 这是「更多不好点」的根因。
+ * 现在把热区（44 高 / 至少 64 宽，触控最小热区下限）放在外层可点容器上，可视层仍是 26 高的小胶囊，
+ * 不靠放大文字来凑热区。
+ *
+ * 代价：标题行内容高度从「小胶囊约 25」变成「热区 44」，即每个分区标题行变高约 18~19vp
+ * （取决于标题实际行高）；SECTION_* 的间距常量（8 / 4 / 2 / 2）与卡片行尺寸都没有动，
+ * 纵向留白的分配方式因此保持不变 —— 只是标题行的触控带从 25 变成 44。
+ */
+const MORE_TAP_HEIGHT: number = 44;
+const MORE_TAP_MIN_WIDTH: number = 64;
+const MORE_CHIP_HEIGHT: number = 26;
 /**
  * 内容网格列数断点（vp）：横屏（窗口宽 > 高）固定 4 列；
  * 竖屏按窗口宽度自适应 —— 宽 > 1000 用 4 列、> 720 用 3 列，其余（手机竖屏）保持 2 列；间距恒为 Dimens.gap(12)。
@@ -191,6 +222,67 @@ function buildChannels(sections: HomeSection[]): HomeChannel[] {
   return channels;
 }
 
+/**
+ * 分区标题行右侧的「更多」（首页专用）。
+ *
+ * 为什么抽成 @Component 而不是写在 @Builder 里：按下反馈需要 @State 记录 pressed，
+ * 而 railHeader 是 ForEach 里逐分区实例化的 @Builder，没有独立状态；
+ * 抽成组件后每个分区各自持有一份 pressed（与 VideoPage.VideoActionButton 同一做法）。
+ *
+ * 热区与视觉分层：
+ *  - 内层 Row 是原来的可视小胶囊：13 号 textSecondary、高 26、圆角 999、chipTint 底；
+ *  - 外层 Row 44 高 / 至少 64 宽，才是点击与按压反馈的载体，justifyContent(End) 让胶囊靠右；
+ *  - 胶囊贴着外层右边缘，而外层右边缘就是标题行的内容右边缘（页面右内边距 12），
+ *    所以胶囊位置与改造前完全一致，多出来的热区只朝标题方向扩展，不会把胶囊往里推；
+ *  - 按下反馈：clickEffect LIGHT 0.95 缩放 + 外层底色 透明 → chipTint（观感是胶囊略微放大）。
+ */
+@Component
+struct RailMoreButton {
+  /** 胶囊文案（默认「更多」，留出换文案的余地；常量文案不需要 @Prop 观测） */
+  label: string = '更多';
+  /** 点击回调：跳转逻辑由调用方持有，与改造前完全一致 */
+  onTap: () => void = () => {
+  };
+  /** 按下态：只驱动外层底色，不参与任何业务状态 */
+  @State pressed: boolean = false;
+
+  build() {
+    Row() {
+      Row() {
+        Text(this.label)
+          .fontSize(13)
+          .fontColor(Theme.colors().textSecondary)
+          .maxLines(1);
+      }
+      .height(MORE_CHIP_HEIGHT)
+      .padding({ left: 12, right: 12 })
+      .borderRadius(999)
+      .backgroundColor(Theme.colors().chipTint)
+      .justifyContent(FlexAlign.Center)
+      .alignItems(VerticalAlign.Center)
+      // 视觉层不参与命中：整块 44×64 热区统一由外层接收，避免内层吃掉胶囊边缘的点击
+      .hitTestBehavior(HitTestMode.None);
+    }
+    .height(MORE_TAP_HEIGHT)
+    .constraintSize({ minWidth: MORE_TAP_MIN_WIDTH })
+    .borderRadius(MORE_TAP_HEIGHT / 2)
+    .justifyContent(FlexAlign.End)
+    .alignItems(VerticalAlign.Center)
+    .backgroundColor(this.pressed ? Theme.colors().chipTint : Color.Transparent)
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
+    .onClick(() => {
+      this.onTap();
+    })
+    .onTouch((event: TouchEvent) => {
+      if (event.type === TouchType.Down) {
+        this.pressed = true;
+      } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+        this.pressed = false;
+      }
+    });
+  }
+}
+
 @Component
 export struct HomePage {
   @StorageLink('themeMode') themeMode: string = 'system';
@@ -214,6 +306,12 @@ export struct HomePage {
    * （请求仍由 onRefreshing 触发）。与 KHenTai GalleryListView.ets:197 同一个做法。
    */
   @State refreshStatus: RefreshStatus = RefreshStatus.Inactive;
+  /**
+   * 当前下拉位移（vp，Refresh.onOffsetChange 实时回调）。
+   * 只给 PullRefreshHeader 判方向用：往上滑回滚时 Refresh 也会报 Drag/OverDrag，
+   * 靠 dragOffset > 0 才能区分「真的往下拉」和「只是往上滚」。
+   */
+  @State refreshDragOffset: number = 0;
   @State errorMessage: string = '';
   /** 错误是否为 Cloudflare 验证（是则额外给「去验证」按钮） */
   @State needVerify: boolean = false;
@@ -566,10 +664,12 @@ export struct HomePage {
       Stack({ alignContent: Alignment.Center }) {
         GlassCapsule({ capsuleHeight: TOP_CONTROL_SIZE, capsuleRadius: TOP_CONTROL_SIZE / 2, kind: 'composer' }) {
           Row() {
-            Image($r('app.media.ic_library'))
+            // 新番预告 = 按时间排期：用时钟图标表示「新番时间表」；
+            // 颜色用中性灰（textSecondary），不再用主色抢搜索/头像的视觉焦点。
+            Image($r('app.media.ic_clock'))
               .width(18)
               .height(18)
-              .fillColor(Theme.colors().primary);
+              .fillColor(Theme.colors().textSecondary);
           }
           .width('100%')
           .height('100%')
@@ -779,9 +879,40 @@ export struct HomePage {
     .hitTestBehavior(HitTestMode.None);
   }
 
+  /**
+   * 轮播标题条（沉浸材质胶囊）的宽度：GlassCapsule 内部画布是 width 100%，
+   * 必须由外层显式给宽度，否则在 Stack 中会塌陷/被拉满。
+   * 用系统文本测量得到标题真实宽度，再加左右 16 内边距；上限为 banner 宽度的 72%。
+   */
+  private carouselTitleWidth(title: string): number {
+    const bannerWidth: number = this.heroBannerWidth();
+    const maxWidth: number = Math.max(96, bannerWidth * 0.72);
+    if (title.length === 0) {
+      return 96;
+    }
+    let textWidth: number = 0;
+    try {
+      // measureText 返回 px，需要换算成 vp
+      const pxWidth: number = this.getUIContext().getMeasureUtils().measureText({
+        textContent: title,
+        fontSize: 15,
+        fontWeight: FontWeight.Medium
+      });
+      textWidth = px2vp(pxWidth);
+    } catch (e) {
+      // 测量不可用时按中文字宽估算（15 号字约 15vp/字）
+      textWidth = title.length * 15;
+    }
+    if (!Number.isFinite(textWidth) || textWidth < 0) {
+      textWidth = title.length * 15;
+    }
+    const width: number = textWidth + 32;
+    return Math.min(maxWidth, Math.max(88, width));
+  }
+
   @Builder
   carouselView() {
-    Stack({ alignContent: Alignment.BottomEnd }) {
+    Stack({ alignContent: Alignment.Top }) {
       Swiper(this.swiperController) {
         ForEach(this.heroSlides, (slide: HeroSlide) => {
           Stack({ alignContent: Alignment.BottomStart }) {
@@ -803,22 +934,28 @@ export struct HomePage {
                   [Theme.colors().heroScrim, 1.0]
                 ]
               });
-            // 左下标题胶囊（高 36、圆角 18、barTint + 背景模糊，最多一行省略）
-            Row() {
-              Text(slide.title)
-                .fontSize(15)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(Theme.isDark() ? '#FFFFFF' : Theme.colors().primary)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis });
+            // 左下标题条：从「barTint + 背景模糊」改为与顶栏/搜索胶囊同源的
+            // GlassCapsule 沉浸材质（高 36 / 圆角 18），文字在最上层可读。
+            Stack({ alignContent: Alignment.Center }) {
+              GlassCapsule({ capsuleHeight: 36, capsuleRadius: 18, kind: 'composer' }) {
+                Row() {
+                  Text(slide.title)
+                    .fontSize(15)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(Theme.colors().textPrimary)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis });
+                }
+                .width('100%')
+                .height('100%')
+                .padding({ left: 16, right: 16 })
+                .justifyContent(FlexAlign.Center)
+                .borderRadius(18)
+                .border({ width: Glass.borderWidth(), color: Theme.colors().glassBorder });
+              }
             }
-            .constraintSize({ maxWidth: '76%' })
+            .width(this.carouselTitleWidth(slide.title))
             .height(36)
-            .padding({ left: 16, right: 16 })
-            .borderRadius(18)
-            .backgroundColor(Theme.colors().barTint)
-            .backgroundBlurStyle(Glass.CHIP_BLUR)
-            .border({ width: Glass.borderWidth(), color: Theme.colors().glassBorder })
             .margin({ left: 14, bottom: 16 });
           }
           .width('100%')
@@ -839,11 +976,12 @@ export struct HomePage {
         this.heroIndex = index;
       });
 
-      // 右下圆点指示器：白点 6，选中拉宽为 14 胶囊
+      // 顶部水平居中的圆点指示器：白点 6，选中拉宽为 14 胶囊
+      // （Stack alignContent = Alignment.Top → 水平居中、贴顶；不再放右下角）
       Row() {
         this.carouselDots();
       }
-      .margin({ right: 16, bottom: 22 })
+      .margin({ top: 12 })
       .hitTestBehavior(HitTestMode.None);
     }
     .width('100%')
@@ -928,16 +1066,46 @@ export struct HomePage {
     return section.items;
   }
 
+  /**
+   * 分区标题行（首页专用）：15 Bold 标题 + 右侧「更多」。
+   *
+   * 与公共 SectionHeader 的差别：上下内边距收紧（14/8 → 8/4），且「更多」换成带 44 高热区的
+   * RailMoreButton（可视仍是小胶囊）。公共 SectionHeader 被其它页面复用，不能为首页单独改它。
+   *
+   * 对齐：Row 交叉轴居中 + 标题 layoutWeight(1) 单行省略 —— 长标题先省略，绝不会把「更多」挤出去；
+   * 「更多」是 Row 的最后一个固定尺寸子项，右边缘贴页面右内边距（与改造前的胶囊位置一致）。
+   */
   @Builder
-  railSection(section: HomeSection) {
-    Column() {
-      SectionHeader({
-        title: section.title,
-        actionText: '更多',
-        onAction: () => {
+  railHeader(section: HomeSection) {
+    Row() {
+      Text(section.title)
+        .fontSize(Dimens.subtitleSize)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(Theme.colors().textPrimary)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1);
+      RailMoreButton({
+        label: '更多',
+        onTap: () => {
           Router.openSearchResult(section.title);
         }
       });
+    }
+    .width('100%')
+    .alignItems(VerticalAlign.Center)
+    .padding({
+      left: Dimens.pagePadding,
+      right: Dimens.pagePadding,
+      top: SECTION_TITLE_PADDING_TOP,
+      bottom: SECTION_TITLE_PADDING_BOTTOM
+    });
+  }
+
+  @Builder
+  railSection(section: HomeSection) {
+    Column() {
+      this.railHeader(section);
       List({ space: 12 }) {
         ForEach(this.railItems(section), (item: HanimeInfo) => {
           ListItem() {
@@ -960,8 +1128,8 @@ export struct HomePage {
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
-    // 与安卓 CategoryRow 的外层 padding(vertical = 4dp) 对齐
-    .padding({ top: 4, bottom: 4 });
+    // 分区行之间的垂直留白：标题行自身上下已收紧，外层只留 2（原安卓 CategoryRow 对齐的 4）
+    .padding({ top: SECTION_RAIL_PADDING_TOP, bottom: SECTION_RAIL_PADDING_BOTTOM });
   }
 
   // ---------------------------------------------------------------------------
@@ -1106,7 +1274,8 @@ export struct HomePage {
             }
 
             // 轮播：16:9（对齐安卓 BannerCarousel 的 fillMaxWidth().aspectRatio(16/9)），
-            // 左右 12 页边距、上下 6 呼吸；设置页可整体隐藏，隐藏后不留占位（分类行直接接在顶栏 spacer 下）
+            // 左右 12 页边距、上 12 / 下 2 呼吸（下沿收紧，让轮播与第一个分区标题衔接更紧）；
+            // 设置页可整体隐藏，隐藏后不留占位（分类行直接接在顶栏 spacer 下）
             if (!this.homeBannerHidden && this.heroSlides.length > 0) {
               ListItem() {
                 // 宽屏：banner 受限尺寸 + 右侧「里番新番」队列；手机竖屏：banner 独占一行
@@ -1128,7 +1297,7 @@ export struct HomePage {
                 .justifyContent(this.heroPanelWidth() > 0 ? FlexAlign.Start : FlexAlign.Center)
                 .alignItems(VerticalAlign.Center);
               }
-              .padding({ left: Dimens.pagePadding, right: Dimens.pagePadding, top: 12, bottom: 6 });
+              .padding({ left: Dimens.pagePadding, right: Dimens.pagePadding, top: 12, bottom: HERO_PADDING_BOTTOM });
             }
 
             // 分类行：竖排「标题 + 更多 + 横向 16:9 卡片」，与安卓 CategoryRow 一致
@@ -1165,13 +1334,18 @@ export struct HomePage {
         .pullDownRatio(1)
         // 触发距离 64 → 110：指示器可见性已交给浮层（下拉阶段就出现），
         // 这里只影响「要拉多深才触发刷新」，往大调是为了减少滚到顶时的手势误触（KHenTai :881-886）。
-        .refreshOffset(110)
+        .refreshOffset(150)
         .onRefreshing(() => {
           this.loadHome(true);
         })
         // 只记录阶段供浮层分支，不产生任何副作用
         .onStateChange((state: RefreshStatus) => {
           this.refreshStatus = state;
+        })
+        // 下拉位移（vp）：只给浮层判方向用 —— 往上滑回滚时状态也会是 Drag，
+        // 浮层据此在 offset 归 0 时收起，避免「往上滑也弹刷新胶囊」
+        .onOffsetChange((offset: number) => {
+          this.refreshDragOffset = offset;
         });
       }
 
@@ -1179,6 +1353,7 @@ export struct HomePage {
       PullRefreshHeader({
         status: this.refreshStatus,
         refreshing: this.refreshing,
+        dragOffset: this.refreshDragOffset,
         topInset: this.headerHeight()
       });
 

@@ -15,6 +15,17 @@
  *  - 评论点赞在 CommentItemView 内发起，成功后回传新对象由本组件整体替换数组；
  *  - 举报：ActionSheet 选理由（上游 report_reason.json 4 项）→ POST 站点举报表单，
  *    成功 Toast「已成功检举该则评论」，失败提示错误（无乐观 UI，不改变列表）；
+ *  - 回复（对齐上游 CommentViewModel.postReply / VideoTabScreens）：主列表「回复」用
+ *    replyTargetIdOrNull（post.foreignId ?: id）作为 reply-comment-id；成功后用响应里的
+ *    comment（新回复）+ parentCommentId（父评论）做本地更新：新回复并入父评论的回复缓存、
+ *    父评论 replyCount + 1 / hasMoreReplies = true，不整页刷新、不重新拉取回复列表；
+ *    二级回复面板（ReplyPanel）里的回复统一用父评论 id，结果经 VideoPage 转回本组件同一套逻辑；
+ *  - 列表版式（PuraPily）：主评论集中在一张 cardBg + 圆角 12 + 1vp 描边的卡片里，
+ *    评论之间由本组件绘制 0.5vp 发丝分割线（Theme.divider，PuraPily #E3E5E7 / #101214 近似）；
+ *    单条评论本身透明（版式在 CommentItemView：头像 32 / 昵称 12 / 时间 10 / 正文 14 行高 20 /
+ *    操作行 28 / 2 条回复预览 + 「共 N 条回复 ›」）；
+ *  - 发送结果回调 onPostResult(success)：内嵌模式下父页面（VideoPage 悬浮输入框）据此清空或
+ *    保留草稿，不改变原有 onSendingChange(true/false) 的语义；
  *  - CSRF / currentUserId 优先取 HanimeVideo（父组件传入），其次用 loadComment
  *    响应里的值（登录后刷新一次即可拿到最新的）。
  */
@@ -70,6 +81,40 @@ const REPORT_REASONS: ReportReasonItem[] = [
 ];
 
 /**
+ * 回复目标 id（对齐上游 `VideoComment.replyTargetIdOrNull = post.foreignId ?: id`）。
+ *
+ * - **主列表**：对某条评论 / 子回复点「回复」时，`reply-comment-id` 用该值；
+ * - **二级回复面板**：对任意子回复点「回复」时统一用**父评论 id**（见 ReplyPanel，对齐上游
+ *   ChildCommentScreen 的 `viewModel.postReply(currentCommentId, text)`）。
+ *
+ * 返回空串表示站点既没给点赞表单的 foreign_id、也没给评论 id（未登录时常见），此时不允许回复。
+ */
+export function replyTargetIdOf(comment: VideoComment): string {
+  const foreignId: string = comment.post.foreignId.trim();
+  if (foreignId.length > 0) {
+    return foreignId;
+  }
+  const id: string = comment.id.trim();
+  if (id.length > 0 && id !== '-1') {
+    return id;
+  }
+  return '';
+}
+
+/**
+ * 父评论稳定标识（不含点赞数 / 回复数等可变字段）：
+ * 用于「按服务端 parentCommentId 定位父评论」以及回复缓存 / 本地新增回复的 key。
+ * 不能用 commentKey —— 它把 replyCount 算进了 key，回复成功后就变了。
+ */
+export function commentIdentityOf(comment: VideoComment): string {
+  const target: string = replyTargetIdOf(comment);
+  if (target.length > 0) {
+    return 'r:' + target;
+  }
+  return 'k:' + comment.username + '|' + comment.date + '|' + comment.content;
+}
+
+/**
  * 宽屏右栏「内嵌模式」下父页面操作评论列表的句柄。
  *
  * 内嵌时标题栏与底部输入条由父页面（视频详情页）固定渲染，但发送/取消回复这两件事需要
@@ -85,6 +130,13 @@ export class CommentPanelHandle {
   };
   /** 回到评论列表顶部（父页面右下角「回顶」圆钮） */
   scrollToTop: () => void = () => {
+  };
+  /**
+   * 二级回复面板发送成功后同步主列表（对齐上游 CommentViewModel.postReply）：
+   * 把父评论 replyCount + 1 / hasMoreReplies = true，并把新回复本地插入该父评论的回复列表。
+   * 面板自己不改评论列表（列表在本组件里），因此由父页面把结果转进来。
+   */
+  applyReplyResult: (parentCommentId: string, newReply: VideoComment | null) => void = () => {
   };
 }
 
@@ -103,6 +155,13 @@ export struct CommentSection {
   };
   /** 打开某条主评论的「回复」二级面板（由父页面渲染面板） */
   onOpenReplies: (target: VideoComment) => void = () => {
+  };
+  /**
+   * 发送结果回调（主评论 / 回复共用）：success = true 表示站点已接受且本地列表已更新，
+   * false 表示未登录 / 缺 token / 接口失败。父页面（VideoPage 悬浮输入框）据此决定
+   * 清空还是保留草稿；不改变原有 onSendingChange(true/false) 的语义。
+   */
+  onPostResult: (success: boolean) => void = () => {
   };
   /**
    * 宽屏右栏内嵌模式（默认 false 保持旧行为）：
@@ -154,6 +213,13 @@ export struct CommentSection {
   private disposed: boolean = false;
   /** 举报请求是否在途（防连点；举报无乐观 UI，成功后只 Toast） */
   private reportBusy: boolean = false;
+  /**
+   * 父评论回复列表缓存（key = 父评论稳定标识，见 commentIdentityOf）：
+   * CommentItemView 在 replyCount 变化时会被 ForEach 按新 key 重建，重建时用这份快照恢复
+   * 已加载回复的预览（前 2 条），避免「回复成功 → 重新请求一次回复列表」。
+   * 只在 CommentItemView 成功加载回复后回填、回复成功时并入新回复；整页刷新（loadFirst）时清空。
+   */
+  private replyCache: Map<string, VideoComment[]> = new Map<string, VideoComment[]>();
   /** 内嵌模式的滚动控制器（供父页面「回顶」按钮使用） */
   private scroller: Scroller = new Scroller();
 
@@ -169,6 +235,11 @@ export struct CommentSection {
       this.panelHandle.scrollToTop = () => {
         this.scrollToTop();
       };
+      // 二级回复面板发送成功后由父页面把结果转进来（对齐上游 CommentViewModel.postReply）
+      this.panelHandle.applyReplyResult =
+        (parentCommentId: string, newReply: VideoComment | null) => {
+          this.applyReplyResult(parentCommentId, newReply);
+        };
     }
     this.loadFirst();
   }
@@ -241,6 +312,8 @@ export struct CommentSection {
         return;
       }
       this.comments = page.comments;
+      // 整页刷新后旧回复缓存作废：以站点最新列表为准，避免显示过期回复
+      this.replyCache.clear();
       this.hasMore = page.hasMoreComments;
       this.nextOffset = page.nextCommentOffset;
       if (page.currentUserId.length > 0) {
@@ -304,22 +377,113 @@ export struct CommentSection {
     });
   }
 
+  /**
+   * 按「稳定标识 / 回复目标 id / 本地 parentKey」在已加载评论里找父评论下标。
+   * 服务端 `comment_id` 对应上游的 replyTargetIdOrNull（foreignId ?: id），
+   * 这里三种 key 都试一遍，兼容站点偶尔只返回 id 的情况；找不到返回 -1。
+   */
+  private findCommentIndex(parentKey: string): number {
+    if (parentKey.length === 0) {
+      return -1;
+    }
+    for (let i: number = 0; i < this.comments.length; i++) {
+      const item: VideoComment = this.comments[i];
+      const target: string = replyTargetIdOf(item);
+      if (target.length > 0 && target === parentKey) {
+        return i;
+      }
+      if (item.id.length > 0 && item.id === parentKey) {
+        return i;
+      }
+      if (commentIdentityOf(item) === parentKey) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  /** 取该父评论已加载回复的快照（创建 CommentItemView 时传给子组件，重建后无需重新请求） */
+  private cachedRepliesOf(comment: VideoComment): VideoComment[] {
+    const cached: VideoComment[] | undefined = this.replyCache.get(commentIdentityOf(comment));
+    if (cached === undefined) {
+      return [];
+    }
+    return cached;
+  }
+
+  /** CommentItemView 成功加载 / 更新回复列表后回传：按父评论稳定标识缓存，供重建时恢复预览 */
+  private rememberReplies(comment: VideoComment, replies: VideoComment[]): void {
+    if (this.disposed) {
+      return;
+    }
+    this.replyCache.set(commentIdentityOf(comment), replies.slice());
+  }
+
+  /** 回复的稳定标识（优先点赞表单 foreign_id，缺失时用作者+时间+内容指纹） */
+  private replyStableKey(reply: VideoComment): string {
+    const foreignId: string = reply.post.foreignId.trim();
+    if (foreignId.length > 0) {
+      return 'f:' + foreignId;
+    }
+    return 'k:' + reply.username + '|' + reply.date + '|' + reply.content;
+  }
+
+  /** 列表里按 commentKey + 稳定标识去重后追加一条回复（不修改入参） */
+  private withReply(list: VideoComment[], reply: VideoComment): VideoComment[] {
+    const key: string = commentKey(reply);
+    const identity: string = this.replyStableKey(reply);
+    const next: VideoComment[] = list.slice();
+    for (let i: number = 0; i < next.length; i++) {
+      if (commentKey(next[i]) === key || this.replyStableKey(next[i]) === identity) {
+        return next;
+      }
+    }
+    next.push(reply);
+    return next;
+  }
+
+  /**
+   * 回复成功后的本地更新（对齐上游 `CommentViewModel.postReply`）：
+   *  - 用服务端 `parentCommentId`（为空时退回本地 parentKey）定位父评论；
+   *  - 父评论 replyCount + 1、hasMoreReplies = true（「共 N 条回复 ›」同步 +1）；
+   *  - 把响应解析出的新回复并入该父评论的回复缓存，CommentItemView 重建后直接用缓存恢复
+   *    2 条预览并显示新回复（不再重新拉取回复列表）；
+   *  - 成功返回 true；父评论不在当前已加载列表里（例如列表刚被刷新）返回 false，不做整页刷新。
+   */
+  applyReplyResult(parentCommentId: string, newReply: VideoComment | null): boolean {
+    const parentKey: string = parentCommentId.length > 0 ? parentCommentId : this.replyingKey;
+    const index: number = this.findCommentIndex(parentKey);
+    if (index < 0) {
+      return false;
+    }
+    const updated: VideoComment = applyReplyIncrement(this.comments[index]);
+    if (newReply !== null && newReply.content.length > 0) {
+      // 新回复无条件并入回复缓存（原来只在已有缓存时并入）：这样列表卡重建后立刻能在
+      // 「共 N 条回复 / 前 2 条预览」里看到自己的回复，不依赖再请求一次 getReplies。
+      const identity: string = commentIdentityOf(updated);
+      this.replyCache.set(identity, this.withReply(this.cachedRepliesOf(updated), newReply));
+    }
+    const next: VideoComment[] = this.comments.slice();
+    next[index] = updated;
+    this.comments = next;
+    return true;
+  }
+
   startReply(comment: VideoComment): void {
     if (!this.loggedIn) {
       Toast.show('请先登录');
       Router.openLogin();
       return;
     }
-    let replyId: string = comment.id;
-    if (replyId.length === 0 || replyId === '-1') {
-      replyId = comment.post.foreignId;
-    }
+    // 对齐上游 VideoComment.replyTargetIdOrNull = post.foreignId ?: id：
+    // 主列表里对评论 / 子回复点「回复」都用它作为 reply-comment-id
+    const replyId: string = replyTargetIdOf(comment);
     if (replyId.length === 0) {
       Toast.show('该评论缺少 id，暂时无法回复');
       return;
     }
     this.replyingId = replyId;
-    this.replyingKey = commentKey(comment);
+    this.replyingKey = commentIdentityOf(comment);
     this.replyingName = comment.username;
     if (this.embedded) {
       this.onReplyNameChange(this.replyingName);
@@ -455,19 +619,21 @@ export struct CommentSection {
     if (this.embedded) {
       this.onSendingChange(true);
     }
+    // 发送结果（成功才让父页面清空草稿）：两条分支各自置 true，最后统一回调一次
+    let success: boolean = false;
     if (this.replyingId.length > 0) {
       const replyId: string = this.replyingId;
-      const parentKey: string = this.replyingKey;
       try {
-        await api.postReply(replyId, content, token);
-        if (this.disposed) {
-          return;
+        const result: PostCommentResult = await api.postReply(replyId, content, token);
+        if (!this.disposed) {
+          // 对齐上游 CommentViewModel.postReply：不整页刷新、不重新拉取回复列表，
+          // 用响应里的 comment（新回复）+ parentCommentId（父评论）做本地更新；
+          // parentCommentId 为空时 applyReplyResult 会退回本地 replyTargetIdOrNull 定位父评论。
+          this.applyReplyResult(result.parentCommentId, result.comment);
+          Toast.show('回复成功');
+          this.cancelReply();
+          success = true;
         }
-        this.comments = this.comments.map((item: VideoComment): VideoComment => {
-          return commentKey(item) === parentKey ? applyReplyIncrement(item) : item;
-        });
-        Toast.show('回复成功');
-        this.cancelReply();
       } catch (e) {
         if (!this.disposed) {
           Toast.show(describeError(e as Error));
@@ -476,27 +642,27 @@ export struct CommentSection {
     } else {
       try {
         const result: PostCommentResult = await api.postComment(content, uid, this.videoCode, token);
-        if (this.disposed) {
-          return;
-        }
-        const newComment: VideoComment | null = result.comment;
-        if (newComment !== null) {
-          const key: string = commentKey(newComment);
-          let duplicated: boolean = false;
-          for (let i = 0; i < this.comments.length; i++) {
-            if (commentKey(this.comments[i]) === key) {
-              duplicated = true;
-              break;
+        if (!this.disposed) {
+          const newComment: VideoComment | null = result.comment;
+          if (newComment !== null) {
+            const key: string = commentKey(newComment);
+            let duplicated: boolean = false;
+            for (let i = 0; i < this.comments.length; i++) {
+              if (commentKey(this.comments[i]) === key) {
+                duplicated = true;
+                break;
+              }
+            }
+            if (!duplicated) {
+              const next: VideoComment[] = [newComment];
+              this.comments = next.concat(this.comments);
             }
           }
-          if (!duplicated) {
-            const next: VideoComment[] = [newComment];
-            this.comments = next.concat(this.comments);
-          }
+          const nextCount: number = result.commentCount > 0 ? result.commentCount : this.displayCount() + 1;
+          this.onCommentCountChange(nextCount);
+          Toast.show('评论已发布');
+          success = true;
         }
-        const nextCount: number = result.commentCount > 0 ? result.commentCount : this.displayCount() + 1;
-        this.onCommentCountChange(nextCount);
-        Toast.show('评论已发布');
       } catch (e) {
         if (!this.disposed) {
           Toast.show(describeError(e as Error));
@@ -506,6 +672,9 @@ export struct CommentSection {
     this.sending = false;
     if (this.embedded) {
       this.onSendingChange(false);
+    }
+    if (!this.disposed) {
+      this.onPostResult(success);
     }
   }
 
@@ -554,6 +723,18 @@ export struct CommentSection {
     .alignItems(VerticalAlign.Center);
   }
 
+  /**
+   * 评论区列表项 key：commentKey + 「后面还有没有评论」后缀。
+   *
+   * 为什么带后缀：评论间的发丝分割线由本组件按 index 画在 item 内，而 ArkUI 的 ForEach 对相同 key
+   * 只移动组件、**不会重新执行 itemGenerator**；切换排序后「末条」易主时 if 条件不会重新求值，
+   * 分割线会画错位置（末条没有线 / 中间多一条线）。把「是否末条」编进 key 后，只有末条归属变化的
+   * 1~2 个 item 会重建，其余照旧复用（不闪、回复由父组件缓存恢复、不重复请求）。
+   */
+  private commentItemKey(comment: VideoComment, index: number): string {
+    return commentKey(comment) + (index < this.comments.length - 1 ? '|d' : '|l');
+  }
+
   /** 列表本体：加载中 / 错误 / 空态 / 评论 / 分页按钮（窄屏单列与宽屏右栏共用） */
   @Builder
   listContent() {
@@ -569,56 +750,87 @@ export struct CommentSection {
     } else if (this.comments.length === 0) {
       InlineEmptyRow({ text: '还没有评论', hint: '来抢第一个沙发～' });
     } else {
-      // 客户端排序：displayComments() 每次按 sortType 返回新顺序；ForEach 的 key 保持稳定
-      // （commentKey 不掺排序值），框架只按新顺序移动已有组件，不会重建 —— 从而切换排序时
-      // 既不重新请求主评论，也不会让 CommentItemView 重新触发子回复加载。
-      ForEach(this.displayComments(), (comment: VideoComment) => {
-        CommentItemView({
-          comment: comment,
-          token: this.token(),
-          loggedIn: this.loginFlag(),
-          onLikeApplied: (updated: VideoComment) => {
-            this.replaceComment(updated);
-          },
-          onReply: (target: VideoComment) => {
-            this.startReply(target);
-          },
-          onReport: (target: VideoComment) => {
-            this.reportComment(target);
-          },
-          onOpenReplies: (target: VideoComment) => {
-            this.onOpenReplies(target);
-          }
-        });
-      }, (comment: VideoComment) => commentKey(comment));
-
-      if (this.loadingMore) {
-        InlineLoadingRow({ text: '加载更多评论…' });
-      } else if (this.hasMore) {
-        Row() {
-          Button('加载更多评论')
-            .fontSize(13)
-            .height(40)
-            .borderRadius(20)
-            .backgroundColor(Theme.colors().chipTint)
-            .fontColor(Theme.colors().textPrimary)
-            .border({ width: Glass.borderWidth(), color: Theme.colors().glassBorder })
-            .shadow(Glass.cardShadow(Theme.colors().glassShadow))
-            .onClick(() => {
-              this.loadMore();
-            });
+      // PuraPily 评论列表：所有主评论集中在一张卡片里（cardBg + 圆角 12 + 1vp 描边），
+      // 评论之间由本组件绘制 0.5vp 发丝分割线；单条评论本身透明（版式见 CommentItemView）。
+      Column() {
+        // 评论列表卡片
+        Column() {
+          // 客户端排序：displayComments() 每次按 sortType 返回新顺序，item key 含「是否末条」，
+          // 切换排序只移动卡片（仅末条归属变化的 1~2 项重建），已加载回复由父组件缓存恢复。
+          ForEach(this.displayComments(), (comment: VideoComment, index: number) => {
+            Column() {
+              CommentItemView({
+                comment: comment,
+                token: this.token(),
+                loggedIn: this.loginFlag(),
+                // 回复本地更新 + PuraPily 预览用的参数（父评论 replyCount 变化 → 本项 ForEach key
+                // 变化 → 子组件重建，重建时用父组件缓存的回复快照恢复 2 条预览，不再重复请求）：
+                //  - cachedReplies：父组件缓存的回复快照（闭包读取，创建时取一次）；
+                //  - onRepliesChanged：子组件加载到回复后回填缓存。
+                cachedReplies: (): VideoComment[] => this.cachedRepliesOf(comment),
+                onRepliesChanged: (replies: VideoComment[]) => {
+                  this.rememberReplies(comment, replies);
+                },
+                onLikeApplied: (updated: VideoComment) => {
+                  this.replaceComment(updated);
+                },
+                onReply: (target: VideoComment) => {
+                  this.startReply(target);
+                },
+                onReport: (target: VideoComment) => {
+                  this.reportComment(target);
+                },
+                onOpenReplies: (target: VideoComment) => {
+                  this.onOpenReplies(target);
+                }
+              });
+              // 评论之间：0.5vp 发丝分割线（PuraPily 浅色 #E3E5E7 / 深色 #101214 近似）
+              if (index < this.comments.length - 1) {
+                Divider()
+                  .width('100%')
+                  .strokeWidth(0.5)
+                  .color(Theme.colors().divider);
+              }
+            }
+            .width('100%');
+          }, (comment: VideoComment, index: number): string => this.commentItemKey(comment, index));
         }
         .width('100%')
-        .justifyContent(FlexAlign.Center)
-        .padding({ top: 14, bottom: 18 });
-      } else {
-        Text('没有更多评论了')
-          .fontSize(Dimens.captionSize)
-          .fontColor(Theme.colors().textHint)
+        .backgroundColor(Theme.colors().cardBg)
+        .borderRadius(Dimens.listRadius)
+        .border({ width: Glass.borderWidth(), color: Theme.colors().glassBorder })
+        .clip(true);
+
+        if (this.loadingMore) {
+          InlineLoadingRow({ text: '加载更多评论…' });
+        } else if (this.hasMore) {
+          Row() {
+            Button('加载更多评论')
+              .fontSize(13)
+              .height(40)
+              .borderRadius(20)
+              .backgroundColor(Theme.colors().chipTint)
+              .fontColor(Theme.colors().textPrimary)
+              .border({ width: Glass.borderWidth(), color: Theme.colors().glassBorder })
+              .shadow(Glass.cardShadow(Theme.colors().glassShadow))
+              .onClick(() => {
+                this.loadMore();
+              });
+          }
           .width('100%')
-          .textAlign(TextAlign.Center)
+          .justifyContent(FlexAlign.Center)
           .padding({ top: 14, bottom: 18 });
+        } else {
+          Text('没有更多评论了')
+            .fontSize(Dimens.captionSize)
+            .fontColor(Theme.colors().textHint)
+            .width('100%')
+            .textAlign(TextAlign.Center)
+            .padding({ top: 14, bottom: 18 });
+        }
       }
+      .width('100%')
+      .padding({ left: Dimens.pagePadding, right: Dimens.pagePadding });
     }
   }
 

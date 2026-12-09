@@ -8,7 +8,10 @@
  *  - 网格首行是透明 spacer（高 = 顶栏高度 - rowsGap），滚动出后内容从顶栏下方穿过；
  *  - 未登录：居中卡片说明「登录后可查看订阅的作者与更新」+ 登录按钮；
  *  - 已登录：断点列数网格里依次放「订阅的作者」横向列表、「订阅视频更新」视频卡片（VideoCard）、
- *    底部「加载更多」胶囊；支持下拉刷新、错误重试、空态。
+ *    底部「加载更多」胶囊；支持下拉刷新、错误重试、空态；
+ *  - 作者区「展开更多 / 收起」：标题行右侧按钮（作者数超过一屏可见数量才出现），展开后区域内
+ *    换成多行网格（每行 4~6 个、头像 48、名字 11 号单行省略），190ms 高度 + 透明度过渡；
+ *    折叠态保持原有横向滑动列表，展开态跨滚动 / 刷新保留，分页新增作者自动跟随。
  *
  * 数据：`SubscriptionApi.getMySubscriptions(page)`（独立文件，避免并发修改 HanimeApi）。
  * 登录态：`AppStorage['loggedIn']`，登录/退出后 @Watch 自动重新加载或清空。
@@ -37,6 +40,30 @@ const PAGE_ITEM_LIMIT: number = 12;
 const ARTIST_AVATAR_SIZE: number = 56;
 /** 作者横向列表单项宽度 */
 const ARTIST_ITEM_WIDTH: number = 64;
+/** 作者横向列表相邻两项的间距（List 的 space；估算「一屏可见作者数」也用它） */
+const ARTIST_LIST_SPACE: number = 14;
+/** 折叠态横向列表高度（与既有 List 高度一致） */
+const ARTIST_STRIP_HEIGHT: number = 88;
+/** 无订阅作者时空态高度 */
+const ARTIST_EMPTY_HEIGHT: number = 64;
+/** 展开 / 收起作者区的高度 + 透明度过渡时长 */
+const ARTIST_EXPAND_MS: number = 190;
+/**
+ * 展开网格每行作者数：可用宽度 / 单格最小宽得列数，再夹到 4~6 列
+ * （手机竖屏 360 宽 → 5 列；宽屏 / 横屏夹到 6 列，不把头像拉得过散）。
+ */
+const ARTIST_GRID_MIN_CELL_WIDTH: number = 64;
+const ARTIST_GRID_MIN_COLUMNS: number = 4;
+const ARTIST_GRID_MAX_COLUMNS: number = 6;
+/** 展开网格头像直径（比折叠态 56 略小，一行能放更多） */
+const ARTIST_GRID_AVATAR_SIZE: number = 48;
+/** 展开网格行高（头像 48 + 间距 5 + 名字行 14 = 67，留 1 余量）与行间距 */
+const ARTIST_GRID_ROW_HEIGHT: number = 68;
+const ARTIST_GRID_ROW_GAP: number = 10;
+/** 展开网格作者名字号（10~11 号，单行省略） */
+const ARTIST_GRID_NAME_SIZE: number = 11;
+/** 未测量到窗口宽度时，「一屏可见作者数」的兜底值 */
+const ARTIST_VISIBLE_FALLBACK: number = 4;
 /**
  * 网格列数断点（vp），与首页 HomePage 完全一致：
  * 横屏（窗口宽 > 高）固定 4 列；竖屏按窗口宽自适应 —— > 1000 用 4 列、> 720 用 3 列，
@@ -66,12 +93,20 @@ export struct SubscriptionPage {
   @State refreshing: boolean = false;
   /** 下拉手势阶段：只给 PullRefreshHeader 换文案用（KHenTai GalleryListView.ets:197） */
   @State refreshStatus: RefreshStatus = RefreshStatus.Inactive;
+  /**
+   * 当前下拉位移（vp，Refresh.onOffsetChange 实时回调）。
+   * 只给 PullRefreshHeader 判方向用：往上滑回滚时 Refresh 也会报 Drag/OverDrag，
+   * 靠 dragOffset > 0 才能区分「真的往下拉」和「只是往上滚」。
+   */
+  @State refreshDragOffset: number = 0;
   @State errorMessage: string = '';
   @State hasData: boolean = false;
   /** 页面宽度（onAreaChange 更新）：驱动横屏 / 宽屏下的网格列数断点（与首页一致） */
   @State viewportWidth: number = 0;
   /** 页面高度（onAreaChange 更新）：与宽度比较判定横屏（宽 > 高时网格固定 4 列），0 表示尚未测量 */
   @State viewportHeight: number = 0;
+  /** 作者区是否展开为多行网格（展开态跨滚动 / 刷新保留；分页新增作者时网格随数据整体赋值自动跟随） */
+  @State artistsExpanded: boolean = false;
 
   private disposed: boolean = false;
   /** 请求序号：刷新 / 加载更多 / 退出登录竞态时丢弃旧响应 */
@@ -124,6 +159,105 @@ export struct SubscriptionPage {
     return this.gridColumns() - 1;
   }
 
+  // ---------------------------------------------------------------------------
+  // 作者区折叠 / 展开（折叠态保持横向滑动列表，展开态换成本区域内多行网格）
+  // ---------------------------------------------------------------------------
+
+  /** 折叠态横向列表一屏能完整露出的作者数（64 宽 + 14 间距；宽度未测量时按 4 兜底） */
+  private artistsVisibleCount(): number {
+    const available: number = this.viewportWidth - Dimens.pagePadding * 2;
+    if (available <= 0) {
+      return ARTIST_VISIBLE_FALLBACK;
+    }
+    const count: number = Math.floor(available / (ARTIST_ITEM_WIDTH + ARTIST_LIST_SPACE));
+    return count > 0 ? count : 1;
+  }
+
+  /** 作者数超过一屏可见数量时才显示「展开更多 / 收起」（不足一屏时展开没有信息增益） */
+  private artistsCanExpand(): boolean {
+    if (this.artists.length === 0) {
+      return false;
+    }
+    return this.artists.length > this.artistsVisibleCount();
+  }
+
+  /** 展开网格每行作者数：可用宽度 / 单格最小宽，夹到 4~6 之间 */
+  private artistGridColumns(): number {
+    const available: number = this.viewportWidth - Dimens.pagePadding * 2;
+    if (available <= 0) {
+      return ARTIST_GRID_MIN_COLUMNS;
+    }
+    let columns: number = Math.floor(available / ARTIST_GRID_MIN_CELL_WIDTH);
+    if (columns < ARTIST_GRID_MIN_COLUMNS) {
+      columns = ARTIST_GRID_MIN_COLUMNS;
+    }
+    if (columns > ARTIST_GRID_MAX_COLUMNS) {
+      columns = ARTIST_GRID_MAX_COLUMNS;
+    }
+    return columns;
+  }
+
+  /** 展开网格单格宽度百分比（向下取整到 0.01%，6 列时 16.66% × 6 = 99.96%，不会挤掉末列换行） */
+  private artistCellWidth(): string {
+    const columns: number = this.artistGridColumns();
+    const units: number = Math.floor(10000 / columns);
+    return (units / 100).toString() + '%';
+  }
+
+  /** 作者区容器高度：空态 64 / 折叠 88 / 展开 = 行数 × 行高 + 行间距（供高度过渡用） */
+  private artistAreaHeight(): number {
+    if (this.artists.length === 0) {
+      return ARTIST_EMPTY_HEIGHT;
+    }
+    if (!this.artistsExpanded) {
+      return ARTIST_STRIP_HEIGHT;
+    }
+    const columns: number = this.artistGridColumns();
+    const rows: number = Math.ceil(this.artists.length / columns);
+    return rows * ARTIST_GRID_ROW_HEIGHT + (rows - 1) * ARTIST_GRID_ROW_GAP;
+  }
+
+  /** 把作者按「每行 artistGridColumns() 个」切成若干行；展开网格逐行渲染，行数随作者数增长 */
+  private artistRows(): SubscriptionArtist[][] {
+    const columns: number = this.artistGridColumns();
+    const rows: SubscriptionArtist[][] = [];
+    let row: SubscriptionArtist[] = [];
+    for (let i: number = 0; i < this.artists.length; i++) {
+      row.push(this.artists[i]);
+      if (row.length >= columns) {
+        rows.push(row);
+        row = [];
+      }
+    }
+    if (row.length > 0) {
+      rows.push(row);
+    }
+    return rows;
+  }
+
+  /** 展开网格每行的 ForEach key：行号 + 本行作者数 + 首位作者名（稳定且随数据变化） */
+  private artistRowKey(rowArtists: SubscriptionArtist[], rowIndex: number): string {
+    const head: string = rowArtists.length > 0 ? rowArtists[0].artistName : '';
+    return 'artist_grid_row_' + rowIndex + '_' + rowArtists.length + '_' + head;
+  }
+
+  /** 展开 / 收起作者区：190ms 高度过渡（容器高度）+ 内容淡入淡出（transition） */
+  private toggleArtistsExpanded(): void {
+    animateTo({ duration: ARTIST_EXPAND_MS, curve: Curve.Friction }, (): void => {
+      this.artistsExpanded = !this.artistsExpanded;
+    });
+  }
+
+  /**
+   * 作者数据整体变化后的收尾：展开态但作者数已不足以超过一屏（或已清空）时自动收起，
+   * 避免「按钮消失却停在网格态」；作者数仍够时保持展开，网格随数据自动跟随。
+   */
+  private syncArtistExpandState(): void {
+    if (this.artistsExpanded && !this.artistsCanExpand()) {
+      this.artistsExpanded = false;
+    }
+  }
+
   aboutToAppear(): void {
     if (this.loggedIn) {
       this.loadFirst(false);
@@ -147,6 +281,7 @@ export struct SubscriptionPage {
     }
     this.seq++;
     this.artists = [];
+    this.artistsExpanded = false;
     this.cards = [];
     this.maxPage = 1;
     this.currentPage = 0;
@@ -180,6 +315,8 @@ export struct SubscriptionPage {
         return;
       }
       this.artists = result.artists;
+      // 展开态：刷新后作者数仍够一屏就保持展开（网格随数据自动刷新），不够则自动收起
+      this.syncArtistExpandState();
       this.cards = this.toCards(result.videos);
       this.maxPage = result.maxPage > 0 ? result.maxPage : 1;
       this.currentPage = 1;
@@ -226,6 +363,8 @@ export struct SubscriptionPage {
       // 作者列表只在第 1 页取（站点翻页时会重复返回）
       if (this.artists.length === 0) {
         this.artists = result.artists;
+        // 展开态下分页补到作者：网格随数据整体赋值自动跟随（并校验是否还够展开）
+        this.syncArtistExpandState();
       }
       const incoming: HanimeInfo[] = this.toCards(result.videos);
       this.cards = this.mergeCards(this.cards, incoming);
@@ -339,7 +478,7 @@ export struct SubscriptionPage {
       Column() {
         Row() {
           Text('我的订阅')
-            .fontSize(Dimens.titleSize)
+            .fontSize(Dimens.tabTitleSize)
             .fontWeight(FontWeight.Bold)
             .fontColor(Theme.colors().textPrimary)
             .maxLines(1)
@@ -462,7 +601,10 @@ export struct SubscriptionPage {
     .alignItems(HorizontalAlign.Center);
   }
 
-  /** 「订阅的作者」区域（标题 + 横向列表） */
+  /**
+   * 「订阅的作者」区域：标题行（「N 位」+ 展开更多 / 收起）+ 作者内容区。
+   * 内容区放在固定高度容器里（高度随折叠 / 展开切换），过高时裁掉，让展开 / 收起有高度过渡。
+   */
   @Builder
   artistsSection() {
     Column() {
@@ -475,77 +617,178 @@ export struct SubscriptionPage {
         Text(this.artists.length + ' 位')
           .fontSize(Dimens.captionSize)
           .fontColor(Theme.colors().textHint);
+        // 展开更多 / 收起：作者数超过一屏可见数量才出现（不足一屏时展开没有信息增益）
+        if (this.artistsCanExpand()) {
+          Row() {
+            Text(this.artistsExpanded ? '收起' : '展开更多')
+              .fontSize(Dimens.captionSize)
+              .fontColor(Theme.colors().primary)
+              .maxLines(1);
+            // 折叠 ∨ / 展开 ∧：复用 ic_back 的 chevron，旋转 90° 指下 / -90° 指上，随展开收起做 190ms 翻转
+            Image($r('app.media.ic_back'))
+              .width(14)
+              .height(14)
+              .fillColor(Theme.colors().primary)
+              .rotate({ angle: this.artistsExpanded ? 90 : -90 })
+              .margin({ left: 3 });
+          }
+          .height(28)
+          .padding({ left: 8, right: 8 })
+          .borderRadius(999)
+          .justifyContent(FlexAlign.Center)
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+          .margin({ left: 2 })
+          .onClick(() => {
+            this.toggleArtistsExpanded();
+          });
+        }
       }
       .width('100%')
       .padding({ left: 4, right: 4, bottom: 8 });
 
-      if (this.artists.length === 0) {
-        Row() {
-          Text('还没有订阅作者')
-            .fontSize(Dimens.captionSize)
-            .fontColor(Theme.colors().textHint);
+      Column() {
+        if (this.artists.length === 0) {
+          Row() {
+            Text('还没有订阅作者')
+              .fontSize(Dimens.captionSize)
+              .fontColor(Theme.colors().textHint);
+          }
+          .width('100%')
+          .height(ARTIST_EMPTY_HEIGHT)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(Dimens.listRadius)
+          .backgroundColor(Theme.colors().chipTint)
+          .border({ width: Glass.borderWidth(), color: Theme.colors().glassBorder });
+        } else if (this.artistsExpanded) {
+          this.artistGrid();
+        } else {
+          this.artistStrip();
         }
-        .width('100%')
-        .height(64)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(Dimens.listRadius)
-        .backgroundColor(Theme.colors().chipTint)
-        .border({ width: Glass.borderWidth(), color: Theme.colors().glassBorder });
-      } else {
-        List({ space: 14 }) {
-          ForEach(this.artists, (artist: SubscriptionArtist) => {
-            ListItem() {
-              Column() {
-                if (artist.avatar.length > 0) {
-                  Image(artist.avatar)
-                    .width(ARTIST_AVATAR_SIZE)
-                    .height(ARTIST_AVATAR_SIZE)
-                    .borderRadius(ARTIST_AVATAR_SIZE / 2)
-                    .objectFit(ImageFit.Cover)
-                    .backgroundColor(Theme.colors().surfaceVariant)
-                    .border({ width: Glass.borderWidth(), color: Theme.colors().glassBorder });
-                } else {
-                  Row() {
-                    Text(artist.artistName.length > 0 ? artist.artistName.substring(0, 1) : '?')
-                      .fontSize(18)
-                      .fontColor(Theme.colors().primary);
-                  }
-                  .width(ARTIST_AVATAR_SIZE)
-                  .height(ARTIST_AVATAR_SIZE)
-                  .justifyContent(FlexAlign.Center)
-                  .borderRadius(ARTIST_AVATAR_SIZE / 2)
-                  .backgroundColor(Theme.colors().primaryContainer)
-                  .border({ width: Glass.borderWidth(), color: Theme.colors().glassBorder });
-                }
-
-                Text(artist.artistName)
-                  .fontSize(Dimens.captionSize)
-                  .fontColor(Theme.colors().textSecondary)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .textAlign(TextAlign.Center)
-                  .width(ARTIST_ITEM_WIDTH)
-                  .margin({ top: 6 });
-              }
-              .width(ARTIST_ITEM_WIDTH)
-              .alignItems(HorizontalAlign.Center)
-              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-              .onClick(() => {
-                Router.openSearchResult(this.artistQuery(artist.artistName));
-              });
-            }
-          }, (artist: SubscriptionArtist) => 'artist_' + artist.artistName + '_' + artist.avatar);
-        }
-        .listDirection(Axis.Horizontal)
-        .width('100%')
-        .height(88)
-        .scrollBar(BarState.Off)
-        .edgeEffect(EdgeEffect.Spring);
       }
+      .width('100%')
+      .height(this.artistAreaHeight())
+      .clip(true);
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
     .padding({ top: 8 });
+  }
+
+  /** 折叠态：原有横向滑动作者列表（单行，头像 56、名字 12 号单行省略） */
+  @Builder
+  artistStrip() {
+    List({ space: ARTIST_LIST_SPACE }) {
+      ForEach(this.artists, (artist: SubscriptionArtist) => {
+        ListItem() {
+          Column() {
+            if (artist.avatar.length > 0) {
+              Image(artist.avatar)
+                .width(ARTIST_AVATAR_SIZE)
+                .height(ARTIST_AVATAR_SIZE)
+                .borderRadius(ARTIST_AVATAR_SIZE / 2)
+                .objectFit(ImageFit.Cover)
+                .backgroundColor(Theme.colors().surfaceVariant)
+                .border({ width: Glass.borderWidth(), color: Theme.colors().glassBorder });
+            } else {
+              Row() {
+                Text(artist.artistName.length > 0 ? artist.artistName.substring(0, 1) : '?')
+                  .fontSize(18)
+                  .fontColor(Theme.colors().primary);
+              }
+              .width(ARTIST_AVATAR_SIZE)
+              .height(ARTIST_AVATAR_SIZE)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(ARTIST_AVATAR_SIZE / 2)
+              .backgroundColor(Theme.colors().primaryContainer)
+              .border({ width: Glass.borderWidth(), color: Theme.colors().glassBorder });
+            }
+
+            Text(artist.artistName)
+              .fontSize(Dimens.captionSize)
+              .fontColor(Theme.colors().textSecondary)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .textAlign(TextAlign.Center)
+              .width(ARTIST_ITEM_WIDTH)
+              .margin({ top: 6 });
+          }
+          .width(ARTIST_ITEM_WIDTH)
+          .alignItems(HorizontalAlign.Center)
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+          .onClick(() => {
+            Router.openSearchResult(this.artistQuery(artist.artistName));
+          });
+        }
+      }, (artist: SubscriptionArtist) => 'artist_' + artist.artistName + '_' + artist.avatar);
+    }
+    .listDirection(Axis.Horizontal)
+    .width('100%')
+    .height(ARTIST_STRIP_HEIGHT)
+    .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring)
+    .transition(TransitionEffect.OPACITY.animation({ duration: ARTIST_EXPAND_MS, curve: Curve.Friction }));
+  }
+
+  /**
+   * 展开态：全部作者的多行网格（每行 4~6 个，头像 48、名字 11 号单行省略）。
+   * 逐行 Row 渲染：行高固定、行间距固定，总高度 = 行数 × 行高 + 行间距，随作者数增长。
+   */
+  @Builder
+  artistGrid() {
+    Column() {
+      ForEach(this.artistRows(), (rowArtists: SubscriptionArtist[], rowIndex: number) => {
+        Row() {
+          ForEach(rowArtists, (artist: SubscriptionArtist) => {
+            Column() {
+              if (artist.avatar.length > 0) {
+                Image(artist.avatar)
+                  .width(ARTIST_GRID_AVATAR_SIZE)
+                  .height(ARTIST_GRID_AVATAR_SIZE)
+                  .borderRadius(ARTIST_GRID_AVATAR_SIZE / 2)
+                  .objectFit(ImageFit.Cover)
+                  .backgroundColor(Theme.colors().surfaceVariant)
+                  .border({ width: Glass.borderWidth(), color: Theme.colors().glassBorder });
+              } else {
+                Row() {
+                  Text(artist.artistName.length > 0 ? artist.artistName.substring(0, 1) : '?')
+                    .fontSize(16)
+                    .fontColor(Theme.colors().primary);
+                }
+                .width(ARTIST_GRID_AVATAR_SIZE)
+                .height(ARTIST_GRID_AVATAR_SIZE)
+                .justifyContent(FlexAlign.Center)
+                .borderRadius(ARTIST_GRID_AVATAR_SIZE / 2)
+                .backgroundColor(Theme.colors().primaryContainer)
+                .border({ width: Glass.borderWidth(), color: Theme.colors().glassBorder });
+              }
+
+              Text(artist.artistName)
+                .fontSize(ARTIST_GRID_NAME_SIZE)
+                .fontColor(Theme.colors().textSecondary)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .textAlign(TextAlign.Center)
+                .lineHeight(14)
+                .width('100%')
+                .padding({ left: 2, right: 2 })
+                .margin({ top: 5 });
+            }
+            .width(this.artistCellWidth())
+            .height(ARTIST_GRID_ROW_HEIGHT)
+            .alignItems(HorizontalAlign.Center)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+            .onClick(() => {
+              Router.openSearchResult(this.artistQuery(artist.artistName));
+            });
+          }, (artist: SubscriptionArtist) => 'artist_grid_' + artist.artistName + '_' + artist.avatar);
+        }
+        .width('100%')
+        .height(ARTIST_GRID_ROW_HEIGHT)
+        .margin({ top: rowIndex === 0 ? 0 : ARTIST_GRID_ROW_GAP });
+      }, (rowArtists: SubscriptionArtist[], rowIndex: number) => this.artistRowKey(rowArtists, rowIndex));
+    }
+    .width('100%')
+    .transition(TransitionEffect.OPACITY.animation({ duration: ARTIST_EXPAND_MS, curve: Curve.Friction }));
   }
 
   /** 「订阅视频更新」区域标题 */
@@ -676,12 +919,17 @@ export struct SubscriptionPage {
     .height('100%')
     // 跟手 1:1 + 触发距离 110，与首页/列表页同一套手感（KHenTai GalleryListView.ets:886-889）
     .pullDownRatio(1)
-    .refreshOffset(110)
+    .refreshOffset(150)
     .onRefreshing(() => {
       this.loadFirst(true);
     })
     .onStateChange((state: RefreshStatus) => {
       this.refreshStatus = state;
+    })
+    // 下拉位移（vp）：只给浮层判方向用 —— 往上滑回滚时状态也会是 Drag，
+    // 浮层据此在 offset 归 0 时收起，避免「往上滑也弹刷新胶囊」
+    .onOffsetChange((offset: number) => {
+      this.refreshDragOffset = offset;
     });
   }
 
@@ -718,6 +966,7 @@ export struct SubscriptionPage {
       PullRefreshHeader({
         status: this.refreshStatus,
         refreshing: this.refreshing,
+        dragOffset: this.refreshDragOffset,
         topInset: this.headerHeight()
       });
 
@@ -732,6 +981,8 @@ export struct SubscriptionPage {
       const width: number = Number(area.width);
       if (!isNaN(width) && width > 0 && Math.abs(width - this.viewportWidth) >= 0.5) {
         this.viewportWidth = width;
+        // 旋转 / 分屏后「一屏可见作者数」与展开网格列数都会变：作者已不足一屏则自动收起
+        this.syncArtistExpandState();
       }
       const height: number = Number(area.height);
       if (!isNaN(height) && height > 0 && Math.abs(height - this.viewportHeight) >= 0.5) {

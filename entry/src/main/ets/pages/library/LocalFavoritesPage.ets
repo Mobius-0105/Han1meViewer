@@ -37,6 +37,11 @@ export struct LocalFavoritesPage {
   @State loading: boolean = true;
   @State refreshing: boolean = false;
   @State refreshStatus: RefreshStatus = RefreshStatus.Inactive;
+  /**
+   * 下拉位移（vp，Refresh.onOffsetChange 给出）：只给 PullRefreshHeader 判断「手势是否已开始」，
+   * 不参与数据逻辑（位移 > 0 才让悬浮胶囊出现，静止时不会浮着一颗「下拉刷新」）。
+   */
+  @State refreshDragOffset: number = 0;
   @State hasLoaded: boolean = false;
   @State errorMessage: string = '';
 
@@ -267,10 +272,12 @@ export struct LocalFavoritesPage {
             }
           }, (record: LocalVideoRecord) => record.videoCode + '@' + record.addedAt)
 
+          // 底部安全区：列表末尾的 spacer 项让出系统导航条（属于滚动内容，不缩短视口）。
+          // 高度与其它内容库二级页统一为 navBarHeight + 16。
           ListItem() {
             Row()
               .width('100%')
-              .height(24 + this.navBarHeight);
+              .height(this.navBarHeight + 16);
           }
         }
         .width('100%')
@@ -283,7 +290,11 @@ export struct LocalFavoritesPage {
         this.load(true);
       })
       .pullDownRatio(1)
-      .refreshOffset(110)
+      .refreshOffset(150)
+      // 跟手位移写进 @State：PullRefreshHeader 用它判断手势是否已经开始（>0 才显示胶囊）
+      .onOffsetChange((offset: number) => {
+        this.refreshDragOffset = offset;
+      })
       .onStateChange((state: RefreshStatus) => {
         this.refreshStatus = state;
       })
@@ -303,6 +314,7 @@ export struct LocalFavoritesPage {
       PullRefreshHeader({
         status: this.refreshStatus,
         refreshing: this.refreshing,
+        dragOffset: this.refreshDragOffset,
         topInset: this.statusBarHeight + Dimens.topBarHeight
       });
 

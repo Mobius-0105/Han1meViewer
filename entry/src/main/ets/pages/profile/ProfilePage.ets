@@ -9,8 +9,7 @@
  *    未登录 → 头像占位 + “点击登录” + 登录胶囊；已登录 → 头像 / 用户名 / 用户 ID / 本地计数；
  *  - 账号与在线分组（圆角 24 分组卡、行高 52、图标块 30）：账号资料 / 在线清单 / 在线历史；
  *    未登录点击这些入口统一跳登录页；
- *  - 其它分组：设置 / 关于与开源许可；
- *  - 底部「退出登录」文字胶囊（error 色，AlertDialog 确认后调用 SessionActions.logout()）。
+ *  - 其它分组：设置。
  *
  * 逻辑沿用原 LibraryPage：本地计数（收藏 / 稍后再看 / 观看历史）从 LocalRepo 读取，
  * 用 AppStorage['libraryVersion'] 与可见性变化兜底刷新；清单跳转在 userId 缺失时用首页接口补齐。
@@ -22,7 +21,6 @@ import { LocalRepo } from '../../logic/db/LocalRepo';
 import { HanimeApi } from '../../logic/net/HanimeApi';
 import { describeError } from '../../logic/net/Errors';
 import { HistoryRecord, LocalVideoRecord } from '../../core/model/Models';
-import { APP_NAME, GITHUB_REPO_URL } from '../../core/util/Constants';
 import { Theme, Dimens } from '../../common/Theme';
 import { Glass } from '../../common/Glass';
 import { Router, ROUTE_FAVORITES, RouteParam } from '../../common/Router';
@@ -41,10 +39,6 @@ import {
   FAVORITES_MODE_ONLINE,
   LibraryCounts
 } from '../../viewmodel/library/LibraryViewModel';
-import { SessionActions } from '../../viewmodel/library/SessionActions';
-
-/** 与 AppScope/app.json5 的 versionName 保持一致 */
-const APP_VERSION: string = '1.0.0';
 
 @Component
 export struct ProfilePage {
@@ -124,26 +118,6 @@ export struct ProfilePage {
       ' · 观看历史 ' + this.counts.history;
   }
 
-  private confirmLogout(): void {
-    AlertDialog.show({
-      title: '退出登录',
-      message: '退出后本地收藏与观看历史仍会保留；在线清单、在线历史需要重新登录后查看。',
-      primaryButton: {
-        value: '取消',
-        action: () => {
-        }
-      },
-      secondaryButton: {
-        value: '退出登录',
-        fontColor: Theme.colors().error,
-        action: () => {
-          SessionActions.logout();
-          Toast.show('已退出登录');
-        }
-      }
-    });
-  }
-
   /** 登录后 userId 理论上非空；若为空（例如只导入了 cookie）先用首页接口补齐账号信息 */
   private async ensureUserId(): Promise<string> {
     if (this.userId.length > 0) {
@@ -204,25 +178,6 @@ export struct ProfilePage {
     Router.openUserAccount(uid);
   }
 
-  private showAbout(): void {
-    const message: string = '版本 ' + APP_VERSION + '\n\n' +
-      APP_NAME + ' 是 hanime1.me 的第三方客户端，仅用于技术研究与学习交流，' +
-      '与站点无任何隶属或合作关系。\n\n' +
-      '开源许可证：Apache License 2.0\n' +
-      '上游项目：' + GITHUB_REPO_URL + '\n\n' +
-      '免责声明：应用内可能包含仅限成年人浏览的内容（R18）。请确认您已年满 18 周岁，' +
-      '并遵守所在地区法律法规，自行承担使用本应用产生的一切后果。';
-    AlertDialog.show({
-      title: '关于 ' + APP_NAME,
-      message: message,
-      confirm: {
-        value: '关闭',
-        action: () => {
-        }
-      }
-    });
-  }
-
   // ---------------------------------------------------------------------------
   // UI
   // ---------------------------------------------------------------------------
@@ -241,7 +196,7 @@ export struct ProfilePage {
       Column() {
         Row() {
           Text('我的')
-            .fontSize(Dimens.titleSize)
+            .fontSize(Dimens.tabTitleSize)
             .fontWeight(FontWeight.Bold)
             .fontColor(Theme.colors().textPrimary)
             .layoutWeight(1);
@@ -448,7 +403,7 @@ export struct ProfilePage {
     }
   }
 
-  /** 其它分组：设置 / 关于与开源许可（圆角与账号大卡一致 = 24） */
+  /** 其它分组：设置（圆角与账号大卡一致 = 24） */
   @Builder
   otherGroup() {
     GroupCard({ radius: PROFILE_CARD_RADIUS }) {
@@ -460,38 +415,7 @@ export struct ProfilePage {
           Router.openSettings();
         }
       });
-      RowDivider();
-      NavRow({
-        icon: $r('app.media.ic_star'),
-        title: '关于与开源许可',
-        subtitle: '版本 ' + APP_VERSION + ' · Apache-2.0',
-        onTap: () => {
-          this.showAbout();
-        }
-      });
     }
-  }
-
-  /** 底部退出登录文字胶囊（error 色，二次确认） */
-  @Builder
-  logoutPill() {
-    Row() {
-      Text('退出登录')
-        .fontSize(Dimens.bodySize)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(Theme.colors().error);
-    }
-    .width('100%')
-    .height(48)
-    .justifyContent(FlexAlign.Center)
-    .borderRadius(999)
-    .backgroundColor(Theme.colors().chipTint)
-    .backgroundBlurStyle(Glass.CHIP_BLUR)
-    .border({ width: Glass.borderWidth(), color: Theme.colors().glassBorder })
-    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.97 })
-    .onClick(() => {
-      this.confirmLogout();
-    });
   }
 
   build() {
@@ -499,70 +423,45 @@ export struct ProfilePage {
     // 列表首项是透明 spacer（高度 = 状态栏 + 52 标题行），滚动后卡片会从顶栏下方穿过，
     // 顶栏 MaterialSurface 的渐变模糊/沉浸材质因此有内容可采样。
     Stack({ alignContent: Alignment.TopStart }) {
-      List() {
-        // 内容内 spacer：随列表一起滚动，只在首屏占位
-        ListItem() {
+      // 内容容器从 List 改为 Scroll + Column：List 在部分系统版本下内容不足一屏时
+      // 会把内容垂直居中；Scroll 显式 align(TopStart) 保证「我的」页与设置页一样贴顶排列。
+      Scroll() {
+        Column() {
+          // 内容内 spacer：随滚动一起移动，只在首屏占位
           Row()
             .width('100%')
             .height(this.headerHeight());
-        }
 
-        // 首个内容卡与顶栏的视觉间距 = 该页其它卡片间距 12（与内容库 Grid 的 rowsGap 一致）；
-        // spacer 仍严格等于「状态栏 + 52 标题行」，滚动时卡片从顶栏下方穿过。
-        ListItem() {
+          // 首个内容卡与顶栏的视觉间距 = 该页其它卡片间距 12（与内容库 Grid 的 rowsGap 一致）；
+          // spacer 仍严格等于「状态栏 + 52 标题行」，滚动时卡片从顶栏下方穿过。
           Column() {
             this.accountCard();
           }
           .width('100%')
           .padding({ top: Dimens.gap });
-        }
 
-        ListItem() {
           GroupTitle({ text: '账号与在线' });
-        }
-
-        ListItem() {
           this.accountGroup();
-        }
 
-        ListItem() {
           GroupTitle({ text: '其它' });
-        }
-
-        ListItem() {
           this.otherGroup();
-        }
 
-        if (this.loggedIn) {
-          ListItem() {
-            Column() {
-              this.logoutPill();
-            }
-            .width('100%')
-            .padding({ top: 18 });
-          }
-        }
-
-        // 底部 spacer：与首页 / 我的订阅 / 内容库一致，把「悬浮底栏 + 系统导航条」的高度
-        // 作为内容内的最后一项留白。这样列表视口始终铺到屏幕底部，内容会从悬浮底栏下方
-        // 穿过（底栏下面是内容/卡片而不是一条页面底色），同时最后一项也能滚到胶囊上方。
-        ListItem() {
+          // 底部 spacer：与首页 / 我的订阅 / 内容库一致，把「悬浮底栏 + 系统导航条」的高度
+          // 作为内容内的最后一项留白。这样视口始终铺到屏幕底部，内容会从悬浮底栏下方
+          // 穿过（底栏下面是内容/卡片而不是一条页面底色），同时最后一项也能滚到胶囊上方。
           Row()
             .width('100%')
             .height(Dimens.bottomInset + this.navBarHeight);
         }
+        .width('100%')
+        .padding({
+          left: Dimens.pagePadding,
+          right: Dimens.pagePadding
+        });
       }
       .width('100%')
       .height('100%')
-      // 显式透明：列表自身不是一块纯色 / 白色容器，滚动到底部时底部留白与页面灰底连续，
-      // 不会在悬浮底栏周围形成一条遮挡内容的整条底色（材质底栏 / 导航条区域可透出内容）。
-      .backgroundColor(Color.Transparent)
-      // 不再额外 top padding：顶栏下方间距只由「spacer 高度 + 首个内容卡的 12」决定，
-      // 与内容库（spacer + rowsGap 12）/首页口径一致，避免顶栏下方多出一段间距。
-      .padding({
-        left: Dimens.pagePadding,
-        right: Dimens.pagePadding
-      })
+      .align(Alignment.TopStart)
       .opacity(this.contentOpacity)
       .translate({ y: this.contentOffsetY })
       .onAppear(() => {

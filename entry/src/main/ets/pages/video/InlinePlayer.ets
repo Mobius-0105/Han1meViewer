@@ -47,6 +47,7 @@
  *  - 单击：显示 / 隐藏控制层（300ms 双击窗口确认后再执行，避免与双击冲突）；
  *  - 双击：中间 1/3 播放 / 暂停；左 1/3 快退 10s、右 1/3 快进 10s（浮动提示 ±10s 与目标时间）；
  *  - 长按（500ms）：临时 2 倍速（AVPlayer.setSpeed(2.0)），松开恢复原倍速，按住期间显示「2x 倍速中」；
+ *    可在设置页「长按倍速」关闭（AppSettings.longPressSpeedEnabled，默认开启，关闭后长按不加速）；
  *  - 水平拖动：进度预览（浮动提示「当前时间 / 总时长」）+ 松手 seek；
  *  - 右半屏垂直拖动：**系统媒体音量**（audio.getAudioManager().setVolume(AudioVolumeType.MEDIA)，
  *    手势开始时读取系统音量作为起点；系统音量 API 不可用时回退 AVPlayer.setVolume）；
@@ -211,6 +212,28 @@ const SEEK_THUMB_SIZE: number = 12;
  * 用「当前播放点 + 15 秒」当作缓冲窗口先画出来；真实值一旦上报就立刻切回真实值。
  */
 const BUFFERED_FALLBACK_AHEAD_MS: number = 15000;
+/**
+ * seek 提交后「灰段解冻」兜底时长（毫秒）。
+ *
+ * 灰段在拖动 / 提交 seek 时会被冻结，正常情况下由 seekDone（或其后第一条真实 timeUpdate）
+ * 解冻。但 AVPlayer 的 seekDone 在部分设备 / 流上可能不回调；暂停态下 timeUpdate 也可能不再触发；
+ * 更糟的是 seekDone 若在 pointerDown 期间到达会被当成「过时落点」直接丢弃（见 handleSeekDone），
+ * 这条回调也不会再补发。只要没有任何真实位置回调，frozenBufferedRatio 就会永久停在 seek 前的
+ * 比例上 —— 用户看到的就是「拖动 / seek 后灰段不更新、像卡住」。
+ *
+ * 因此 seekTo 时排一个 800ms 兜底：到点若仍处于冻结（且手指没按在进度条上）就强制解冻，
+ * 让灰段回到「真实播放位置锚点 + 当前缓冲量」继续更新；seekDone 正常到达时会提前清掉它。
+ */
+const SEEK_UNFREEZE_FALLBACK_MS: number = 800;
+/**
+ * seek 后解冻兜底「手指仍按着」时的最多顺延次数（每次 800ms，共约 4s）。
+ *
+ * 按着进度条拖动时灰段必须保持冻结，所以定时器到点发现 pointerDown=true 会顺延；
+ * 但触摸 Up / Cancel 事件理论上可能丢失，不能无限顺延（否则又变成永久冻结 + 定时器泄漏），
+ * 超过上限后无论如何都解冻：此时锚点已是播放器真实位置，解冻只会让灰段回到真实缓冲，
+ * 不会跟着拖动预览走。
+ */
+const SEEK_UNFREEZE_MAX_HOLD_RETRIES: number = 5;
 /** 选项弹窗（清晰度 / 倍速）开合动画时长：淡入 + 缩放 + 上移 */
 const PICKER_ANIM_MS: number = 200;
 /** 选项弹窗面板圆角（与播放器胶囊按钮同一套材质观感） */
@@ -344,6 +367,14 @@ export class InlinePlayerHandle {
    */
   currentPositionMs: () => number = () => 0;
   currentDurationMs: () => number = () => 0;
+  /**
+   * 父页面折叠播放器前读取「已缓冲终点」比例（0~1，与主进度条的灰段完全同一套算法）。
+   *
+   * 折叠后常显进度条由父页面补画，灰段同样要从 0 画到已缓冲终点；语义与
+   * InlinePlayer.bufferedEndRatio() 一致（真实播放位置 + 前方缓冲量，clamp 到 0~1；
+   * 拖动 / seek 尚未落地时返回冻结值，不跟预览位置走）。
+   */
+  currentBufferedEndRatio: () => number = () => 0;
 }
 
 @Component
@@ -460,6 +491,12 @@ export struct InlinePlayer {
    * 设置页写入 AppStorage 后这里即时刷新，不需要重进播放器。
    */
   @StorageProp('playerBottomProgress') playerBottomProgress: boolean = true;
+  /**
+   * 长按画面临时 2 倍速（AppSettings.longPressSpeedEnabled，默认开启）。
+   * 设置页写入 AppStorage 后这里即时刷新；关闭后长按计时到点直接返回，不进入 2x、
+   * 也不显示「2x 倍速中」提示。其它手势（单击 / 双击 / 横滑 / 竖滑）不受影响。
+   */
+  @StorageProp('longPressSpeedEnabled') @Watch('onLongPressSpeedSettingChanged') longPressSpeedEnabled: boolean = true;
   /** 手势层尺寸（onAreaChange 更新，用于左右半屏判定与滑动灵敏度） */
   @State gestureWidth: number = 0;
   @State gestureHeight: number = 0;
@@ -567,6 +604,42 @@ export struct InlinePlayer {
   /** 已缓冲（可无卡顿播放）的时长，ms；来自 bufferingUpdate 的 CACHED_DURATION */
   @State bufferedMs: number = 0;
   /**
+   * 最近一次「播放器真实播放位置」（毫秒）：只由播放器位置回调（handleSeekDone / handleTimeUpdate）
+   * 写入，**绝不**用拖动预览的 @State positionMs、pendingSeekMs 或 seek 目标值回写。
+   *
+   * 已缓冲灰段以它为锚点：拖动进度条 / 横滑预览时 positionMs 会被改成预览目标，若灰段继续按
+   * positionMs 计算，就会一路被推着往前，看起来像「缓存区跟着快进」；而播放器真正跳过去之前，
+   * 目标位置根本没有已缓冲数据，所以灰段必须钉在真实位置上。
+   */
+  private lastPlaybackPositionMs: number = 0;
+  /**
+   * 拖动 / 预览 / 提交 seek 期间的灰段冻结快照（0~1；-1 = 未冻结）。
+   *
+   * 按下进度条、横滑预览、双击快进、提交 seek 时把当时的灰段比例快照下来；期间无论 positionMs
+   * 怎么变、seekTo 怎么清 bufferedMs，灰段都**完全不动**（不跟预览、不因清缓存而缩短）。
+   * 只有 seekDone / 真实位置回调到达（或 seek 后的 800ms 兜底）才解冻，按新锚点自然重算。
+   *
+   * 用 @State 而不是普通字段：解冻可能发生在没有其他 @State 变化的时刻（例如暂停态下
+   * handleSeekDone 被 pointerDown 分支丢弃后由兜底定时器解冻），普通字段改值不会触发重绘，
+   * 灰段会继续「看起来冻着」。@State 保证冻结 / 解冻本身就能让进度条重绘一次。
+   */
+  @State private frozenBufferedRatio: number = -1;
+  /** seek 后灰段解冻兜底定时器 id（-1 = 无）；见 SEEK_UNFREEZE_FALLBACK_MS */
+  private seekUnfreezeTimer: number = -1;
+  /** 解冻兜底因「手指仍按着」顺延的次数（见 SEEK_UNFREEZE_MAX_HOLD_RETRIES） */
+  private seekUnfreezeRetry: number = 0;
+  /**
+   * 最近一次真实 CACHED_DURATION（「还能连续播多久」，毫秒；0 = 还没收到过）。
+   *
+   * seekTo 会清空 bufferedMs（旧位置的前方缓冲量对新落点不成立）；但部分片源在 seek 后
+   * **不会重新上报** bufferingUpdate，此时灰段只能落到固定 15s 兜底，看起来像「缓存没刷新、
+   * 灰段长度明显变短」。所以这里记住最近一次可用值，作为 bufferedMs 为 0 时的兜底 ahead：
+   * 灰段在落点后立即显示「真实播放位置 + 上次已知缓冲长度」，随后续真实上报自动校正。
+   * 取舍：seek 跳到已缓冲窗口之外时，这个值会短暂高估真实缓冲（灰段偏长），
+   * 但比「归零后一直按 15s 画」更接近用户此前的直观预期，且下一条真实值到达即纠正。
+   */
+  private lastKnownAheadMs: number = 0;
+  /**
    * 控制条进度条交互区的实测宽度（vp）。
    *
    * 自绘进度条不用 Slider 的 onChange，触摸点 x 需要除以自身宽度才能换算成百分比，
@@ -673,6 +746,9 @@ export struct InlinePlayer {
     this.handle.currentDurationMs = () => {
       return this.durationMs;
     };
+    this.handle.currentBufferedEndRatio = () => {
+      return this.bufferedEndRatio();
+    };
     // 宿主窗口：屏幕常亮 + 前后台监听（后台暂停、回前台不自动播）
     this.bindHostWindow(true);
     // 系统媒体音量：入页先同步一次，竖滑起点的百分比才与系统音量一致（失败保留 0.5 兜底）
@@ -728,6 +804,17 @@ export struct InlinePlayer {
       this.scheduleHideControls();
     }
     this.updateKeepScreenOn();
+  }
+
+  /**
+   * 「长按倍速」设置变化：关闭时若恰好正在临时加速，立即恢复用户选择的倍速。
+   * 正常情况下 boost 只在按住画面期间存在（松手即结束），这里主要防边界时序
+   * （例如设置页在另一窗口切换、或本组件尚未消费到抬手事件）。
+   */
+  onLongPressSpeedSettingChanged(): void {
+    if (!this.longPressSpeedEnabled) {
+      this.endSpeedBoost();
+    }
   }
 
   /** 清掉手势相关的延迟定时器（离屏 / 取消拖动时调用） */
@@ -1548,6 +1635,11 @@ export struct InlinePlayer {
       }
       if (infoType === media.BufferingInfoType.CACHED_DURATION && Number.isFinite(value)) {
         this.bufferedMs = Math.max(0, value);
+        if (this.bufferedMs > 0) {
+          // 记住最近一次真实 ahead：seek 后 bufferedMs 会清 0，若播放器不再重复上报，
+          // 灰段兜底优先用它（比固定 15s 更接近此前真实缓冲长度，见 lastKnownAheadMs）
+          this.lastKnownAheadMs = this.bufferedMs;
+        }
       }
     });
     player.on('videoSizeChange', (width: number, height: number) => {
@@ -1584,8 +1676,14 @@ export struct InlinePlayer {
     this.resumeHoldUntil = 0;
     this.resumeHoldTargetMs = 0;
     // 换源后旧源的「已缓冲时长」不再适用：先清 0，等新源的 bufferingUpdate 重新上报，
-    // 否则进度条上的灰段会停在旧位置一动不动（看起来就像「灰条没跟着走」）
+    // 否则进度条上的灰段会停在旧位置一动不动（看起来就像「灰条没跟着走」）。
+    // lastKnownAheadMs 同样清掉：它是旧源的缓冲长度，带进新源会让灰段初始偏长。
     this.bufferedMs = 0;
+    this.lastKnownAheadMs = 0;
+    // 新源还没上报真实位置：解除灰段冻结（锚点保留上一次的真实播放位置，换源 / 重试不改进度语义），
+    // 等新源的真实位置回调到达后按新锚点自然重算
+    this.frozenBufferedRatio = -1;
+    this.clearSeekUnfreezeFallback();
     // 上一次源的在途 seek / trailing 目标不能带进新源（否则 seekDone 会把旧位置 seek 回来）
     this.seekInFlight = false;
     this.trailingSeekMs = -1;
@@ -1844,6 +1942,10 @@ export struct InlinePlayer {
         return;
       }
     }
+    // 真实播放位置锚点：灰段只认它。拖动 / 预览期间 positionMs 是预览目标，而这里记录的是
+    // 播放器真正报回来的位置 —— 灰段据此表示真实已缓冲数据，不会被预览推着走。
+    // 注意顺序：上面的续播 settle 分支可能报的是旧位置，走不到这里；到这里的位置才是可信的。
+    this.recordPlaybackPosition(time);
     if (!this.seeking) {
       this.positionMs = time;
     }
@@ -1907,7 +2009,12 @@ export struct InlinePlayer {
     if (this.pointerDown) {
       // 手指还按在进度条上：这次 seekDone 属于上一次 seek，落点已经过时，
       // 不能拿它回写（否则滑块会被拽回旧位置）；松手后的正式 seek 会重新下发。
+      // 注意：这里既不能立刻解冻（拖动预览期间灰段必须保持冻结），也不能就这样返回 ——
+      // 上面的 clearSeekGuard 已经把唯一能解锁的看门狗清掉了，如果这次 seek 之后用户
+      // 没有再提交新的 seek（例如只是点了一下画面），seeking / frozenBufferedRatio 会永久挂着。
+      // 因此排一个解冻兜底，并等抬手时 handleGestureUp / seek 条 Up 再显式复位。
       this.trailingSeekMs = -1;
+      this.scheduleSeekUnfreezeFallback();
       return;
     }
     if (this.trailingSeekMs >= 0) {
@@ -1916,10 +2023,20 @@ export struct InlinePlayer {
       this.seekTargetMs = next;
       this.positionMs = next;
       this.issueSeek(next);
+      // 补发的这次 seek 同样要有解冻兜底：它的 seekDone 也可能丢失 / 被丢弃
+      this.scheduleSeekUnfreezeFallback();
       return;
     }
+    // 无论 seekDone 的 time 是否有效，落点回调都代表本次 seek 已结束：
+    // 先解锁并**显式解冻**灰段（不能只依赖 recordPlaybackPosition 里的条件判断 ——
+    // time 非法时它会被跳过，暂停态下又没有 timeUpdate 来补，灰段就会一直冻着）。
     this.seeking = false;
+    this.frozenBufferedRatio = -1;
+    this.clearSeekUnfreezeFallback();
     if (Number.isFinite(time) && time >= 0) {
+      // seekDone 的 time 是播放器**真实落点**，不是 UI 里的 seek 目标：用它更新灰段锚点，
+      // 灰段从此按真实位置 + 当前缓冲量自然重算（不拿目标值直接改锚点，否则灰段会被目标推着走）。
+      this.recordPlaybackPosition(time);
       this.positionMs = time;
       this.seekTargetMs = time;
       if (time - this.lastSavedMs >= SAVE_INTERVAL_MS || time < this.lastSavedMs) {
@@ -1927,6 +2044,8 @@ export struct InlinePlayer {
         this.saveProgress(time);
       }
     }
+    // time 非法（极少数设备不回调落点）：锚点保持原样（仍是真实播放位置，不会拿目标值充数），
+    // 灰段已解冻，后续任意一条 timeUpdate 都会按最新真实位置更新。
   }
 
   handleDurationUpdate(duration: number): void {
@@ -2016,13 +2135,22 @@ export struct InlinePlayer {
    */
   seekTo(positionMs: number): void {
     const target: number = this.clampSeekMs(positionMs);
+    // 提交 seek 前先把灰段冻结在当前比例：接下来 positionMs 会跳到目标、bufferedMs 会被清 0，
+    // 但播放器真实位置还没到目标，灰段不能跟着目标跑；等 seekDone / timeUpdate 的真实落点回来再解冻。
+    this.freezeBufferedRatio();
     this.positionMs = target;
     this.seekTargetMs = target;
     this.seeking = true;
-    // 跳到新位置后，旧位置的「已缓冲时长」不再成立：先清 0 等播放器重新上报，
-    // 避免灰段先停在旧位置、随后又突然跳一段（拖动 / 双击快进 / 续播都会经过这里）
+    // 跳到新位置后，旧位置的「已缓冲时长」不再成立：先清 0 等播放器重新上报。
+    // 但部分片源 seek 后**不重复上报** CACHED_DURATION，若只靠固定 15s 兜底，落点后灰段会
+    // 突然缩短且一直很短（用户观感：缓存没刷新）。lastKnownAheadMs 保留上一次可用 ahead，
+    // 由 computeBufferedEndRatio 在 bufferedMs 为 0 时优先兜底（真实值一旦上报立即覆盖）。
+    // 灰段此刻已被 frozenBufferedRatio 冻住，清 0 与兜底都不会让灰段在拖动中跳动。
     this.bufferedMs = 0;
     this.issueSeek(target);
+    // seekDone / timeUpdate 都可能缺席（见 SEEK_UNFREEZE_FALLBACK_MS）：排一个解冻兜底，
+    // 保证灰段不会永久冻结在提交 seek 前的那一帧。
+    this.scheduleSeekUnfreezeFallback();
   }
 
   /** seek 目标归一：毫秒整数 + 夹到 [0, durationMs]（durationMs 未知时只做下界保护） */
@@ -2102,6 +2230,49 @@ export struct InlinePlayer {
   }
 
   /**
+   * seek 后灰段解冻兜底：见 SEEK_UNFREEZE_FALLBACK_MS。
+   *
+   * 正常路径由 handleSeekDone / recordPlaybackPosition 提前解冻并清掉本定时器；
+   * 定时器真正执行说明「seekDone 与真实 timeUpdate 都没来」，此时：
+   *  - 手指还按着（拖动预览中）：继续冻结，顺延一次（松手后的正式 seek / handleGestureUp 会收尾；
+   *    顺延次数有上限，见 SEEK_UNFREEZE_MAX_HOLD_RETRIES）；
+   *  - 已松手：强制解冻灰段（@State 变化触发重绘）；若没有在途 seek，同时解锁 seeking，
+   *    避免 timeUpdate 一直拒写 positionMs、进度条停在上一次 seek 的目标位置。
+   *    有在途 seek（seekInFlight=true）时不碰 seeking，交给 seekDone / seekGuard。
+   */
+  private scheduleSeekUnfreezeFallback(): void {
+    this.clearSeekUnfreezeFallback();
+    this.seekUnfreezeRetry = 0;
+    this.armSeekUnfreezeFallback();
+  }
+
+  /** 真正挂定时器：scheduleSeekUnfreezeFallback 的内部实现（顺延时不重置重试次数） */
+  private armSeekUnfreezeFallback(): void {
+    this.seekUnfreezeTimer = setTimeout(() => {
+      this.seekUnfreezeTimer = -1;
+      if (this.disposed) {
+        return;
+      }
+      if (this.pointerDown && this.seekUnfreezeRetry < SEEK_UNFREEZE_MAX_HOLD_RETRIES) {
+        this.seekUnfreezeRetry = this.seekUnfreezeRetry + 1;
+        this.armSeekUnfreezeFallback();
+        return;
+      }
+      this.frozenBufferedRatio = -1;
+      if (!this.seekInFlight) {
+        this.seeking = false;
+      }
+    }, SEEK_UNFREEZE_FALLBACK_MS);
+  }
+
+  private clearSeekUnfreezeFallback(): void {
+    if (this.seekUnfreezeTimer !== -1) {
+      clearTimeout(this.seekUnfreezeTimer);
+      this.seekUnfreezeTimer = -1;
+    }
+  }
+
+  /**
    * 相对 seek（双击左 / 右半屏的 ±10s）。
    * 只改播放位置与提示，不改变播放 / 暂停状态；时长未知（加载中 / 直播流）时不响应。
    */
@@ -2111,6 +2282,8 @@ export struct InlinePlayer {
     }
     // 基准用 positionMs：seek 期间它就是「上一次 seek 的目标」，连点 / 连拖不会因为
     // 播放器还没真正跳过去而少算距离（旧实现的误差累积就是这么来的）
+    // 快进 / 快退同样是「目标位置」：先冻结灰段，位置预览与提交 seek 都不能推动已缓冲段
+    this.freezeBufferedRatio();
     const target: number = Math.round(Math.min(this.durationMs, Math.max(0, this.positionMs + deltaMs)));
     this.positionMs = target;
     this.seekTo(target);
@@ -2200,6 +2373,10 @@ export struct InlinePlayer {
   /** 长按开始：临时 2.0x（原版长按倍速，AVPlayer 最高档为 2.0x），并显示「2x 倍速中」提示 */
   beginSpeedBoost(): void {
     if (this.boostActive) {
+      return;
+    }
+    // 防御：设置页关闭「长按倍速」后不再进入 boost（计时器回调里也有一道同样的判断）
+    if (!this.longPressSpeedEnabled) {
       return;
     }
     if (this.avPlayer === null) {
@@ -2458,9 +2635,15 @@ export struct InlinePlayer {
     this.clearRetryTimer();
     // 在途 seek 的看门狗 / trailing 目标一并清掉，避免页面销毁后定时器还打到已释放的播放器
     this.clearSeekGuard();
+    this.clearSeekUnfreezeFallback();
     this.seekInFlight = false;
     this.trailingSeekMs = -1;
     this.seeking = false;
+    // 播放器释放后没有真实位置可锚定：灰段锚点 / 冻结快照 / 上次已知缓冲量一起复位
+    // （重新创建播放器时从 0 起算，避免把旧源的缓冲长度带进新源；bufferedMs 由下一次 loadSource 清 0）
+    this.lastPlaybackPositionMs = 0;
+    this.lastKnownAheadMs = 0;
+    this.frozenBufferedRatio = -1;
     const player: media.AVPlayer | null = this.avPlayer;
     this.avPlayer = null;
     this.prepareRequested = false;
@@ -2948,6 +3131,11 @@ export struct InlinePlayer {
       if (this.gestureMoved || this.gestureDoubleTap) {
         return;
       }
+      // 设置页关闭「长按倍速」：到点直接返回，不进入 2x、不显示「2x 倍速中」；
+      // 单击 / 双击 / 横滑 / 竖滑等其它手势逻辑完全不受影响
+      if (!this.longPressSpeedEnabled) {
+        return;
+      }
       // 长按临时倍速：按播放器当前是否在播放判断
       if (!this.isPlayerPlayingNow()) {
         return;
@@ -3060,6 +3248,8 @@ export struct InlinePlayer {
     const deltaMs: number = ((currentX - this.seekDragStartX) / width) * secPerScreen * 1000;
     let target: number = this.gestureStartPositionMs + deltaMs;
     target = Math.min(this.durationMs, Math.max(0, target));
+    // 横滑只是「预览」：灰段冻结在拖动起点的真实缓冲状态，不跟预览位置走（松手 seek 落地后再解冻）
+    this.freezeBufferedRatio();
     this.seeking = true;
     this.positionMs = target;
     const progress: number = this.durationMs > 0 ? target / this.durationMs : 0;
@@ -3142,6 +3332,15 @@ export struct InlinePlayer {
     const moved: boolean = this.gestureMoved;
     const longPressed: boolean = this.gestureLongPress;
     this.resetGestureState();
+    // 抬手时若没有在途 seek，就把「预览 / seek 锁」与灰段冻结一起复位：
+    // 单击 / 长按 / 竖滑这些手势本身不会提交 seek，若之前某个 seekDone 因 pointerDown 被丢弃
+    // （见 handleSeekDone），seeking 与 frozenBufferedRatio 会一直挂着，进度条和灰段就永久卡住。
+    // 有在途 seek 时不能动：交给 seekDone / seek 后解冻兜底处理，否则会打断正在落地的 seek。
+    if (!this.seekInFlight) {
+      this.seeking = false;
+      this.frozenBufferedRatio = -1;
+      this.clearSeekUnfreezeFallback();
+    }
     // 长按倍速结束：恢复原倍速并收起「2x 倍速中」提示，本次不再触发单击显隐
     if (longPressed || this.boostActive) {
       this.endSpeedBoost();
@@ -3192,9 +3391,16 @@ export struct InlinePlayer {
     this.seeking = false;
     this.endSpeedBoost();
     if (wasSeek) {
-      // 取消拖动：位置回到手势开始前，不做 seek
+      // 取消拖动：位置回到手势开始前，不做 seek；灰段解冻回到真实缓冲状态
       this.positionMs = startMs;
+      this.frozenBufferedRatio = -1;
+      this.clearSeekUnfreezeFallback();
       this.hintVisible = false;
+    } else if (!this.seekInFlight && this.frozenBufferedRatio >= 0) {
+      // 非拖动取消（例如长按 / 竖滑被系统手势打断）：本次手势不提交 seek，冻结快照必须丢掉，
+      // 否则灰段会永久停在按下时的比例（没有 seekDone 会来解冻它）。
+      this.frozenBufferedRatio = -1;
+      this.clearSeekUnfreezeFallback();
     }
     if (this.controlsVisible) {
       this.scheduleHideControls();
@@ -3423,7 +3629,7 @@ export struct InlinePlayer {
       });
   }
 
-  /** 已播放比例（0~1），灰色缓冲段从这一点开始画 */
+  /** 已播放比例（0~1），也是拖柄圆心的位置；已缓冲灰段由 bufferedEndRatio 从 0 画起并盖在其下 */
   playedRatio(): number {
     if (!(this.durationMs > 0)) {
       return 0;
@@ -3436,33 +3642,78 @@ export struct InlinePlayer {
   }
 
   /**
-   * 进度条「已缓冲」段的宽度比例（0~1）：**只画播放点前方那一段**。
+   * 进度条「已缓冲」段宽度比例（0~1）：从轨道起点 0 画到「真实已缓冲终点」。
    *
-   * 为什么不是从 0 画到 bufferedEnd（安卓 PlayerSlider 的画法）：那样灰色永远贴在进度条开头，
-   * 播到哪儿都像"开头缓存了一小块"，既看不出缓冲状态、也不跟播放位置走。
-   * 改成「播放点 → 播放点 + 预读窗口」后，灰条随播放位置平滑右移，
-   * 语义也和 AVPlayer 给的 CACHED_DURATION（还能连续播多久）完全一致。
+   * **灰段代表播放器真实已缓冲数据，拖动 / 快进预览不推动它。**
+   * 上游口径同为「已缓冲终点 / 总时长」（ExoPlayer bufferedPercentage = bufferedPosition / duration，
+   * MPV 用 position + cacheDuration），区别在锚点：这里必须取**播放器真实播放位置**
+   * `lastPlaybackPositionMs`，而不是同时承载拖动预览目标的 @State positionMs ——
+   * 否则拖到哪儿灰段就被推到哪儿，看起来就像「缓存区跟着快进」。
+   *   bufferedEnd = min(duration, lastPlaybackPositionMs + bufferedAheadMs)
    *
-   * 真实值缺失（部分片源 bufferingUpdate 不回调）时用固定预读窗口兜底，见
-   * BUFFERED_FALLBACK_AHEAD_MS 的说明；兜底只在播放器确实可播时生效。
+   * bufferedAheadMs 优先用 CACHED_DURATION（还能连续播多久，与 MPV 的 cacheDuration 同义）；
+   * 真实值缺失（部分片源 bufferingUpdate 不回调 / seek 后不再上报）时按「上次已知 CACHED_DURATION
+   * → BUFFERED_FALLBACK_AHEAD_MS」的顺序兜底，兜底同样加在真实位置锚点上，拖动中也不会跟预览走
+   * （见 bufferedFallbackActive）。拖动 / 提交 seek 期间整个比例由 frozenBufferedRatio 冻结
+   * （见该字段注释）；时长未知返回 0（不画灰段）。
+   * 注意：不要再用 playedRatio 做下限 —— 预览时 playedRatio 是目标位置，用它兜底会把灰段重新推着走。
    */
-  bufferedAheadRatio(): number {
+  bufferedEndRatio(): number {
+    if (this.frozenBufferedRatio >= 0) {
+      return this.frozenBufferedRatio;
+    }
+    return this.computeBufferedEndRatio();
+  }
+
+  /** 未冻结时的灰段比例：真实播放位置锚点 + 前方缓冲量，不拿预览位置做下限 */
+  private computeBufferedEndRatio(): number {
     if (!(this.durationMs > 0)) {
       return 0;
     }
-    const head: number = this.playedRatio();
+    const anchorMs: number = Math.min(this.durationMs, Math.max(0, this.lastPlaybackPositionMs));
     let aheadMs: number = this.bufferedMs;
     if (!(aheadMs > 0) && this.bufferedFallbackActive()) {
-      aheadMs = Math.min(BUFFERED_FALLBACK_AHEAD_MS, Math.max(0, this.durationMs - this.positionMs));
+      // 兜底优先级：上一次真实 CACHED_DURATION > 固定 15s 预读窗口。
+      // seek 后 bufferedMs 被清 0 且播放器不再上报时，用上次已知值让灰段在落点处立即
+      // 显示「此前真实缓冲长度」，而不是突然缩成 15s 并一直停在那里（见 lastKnownAheadMs 取舍）。
+      const retainedAheadMs: number =
+        this.lastKnownAheadMs > 0 ? this.lastKnownAheadMs : BUFFERED_FALLBACK_AHEAD_MS;
+      aheadMs = Math.min(retainedAheadMs, Math.max(0, this.durationMs - anchorMs));
     }
-    if (!(aheadMs > 0)) {
+    // 已缓冲终点 = 真实播放位置 + 前方还能连续播的时长（再钳到总时长）
+    const endMs: number = Math.min(this.durationMs, anchorMs + Math.max(0, aheadMs));
+    if (!Number.isFinite(endMs)) {
       return 0;
     }
-    const ahead: number = aheadMs / this.durationMs;
-    if (!Number.isFinite(ahead)) {
+    const ratio: number = endMs / this.durationMs;
+    if (!Number.isFinite(ratio)) {
       return 0;
     }
-    return Math.min(1 - head, Math.max(0, ahead));
+    return Math.min(1, Math.max(0, ratio));
+  }
+
+  /**
+   * 记录播放器真实播放位置锚点（毫秒）。
+   *
+   * 只允许播放器位置回调（handleTimeUpdate / handleSeekDone）调用；拖动预览写入的 positionMs、
+   * pendingSeekMs、seekTargetMs 都是「目标」而不是「真实位置」，绝不能写进这里，否则灰段又会被目标推着走。
+   * 真实位置到达且当前不在拖动 / seek 中时顺带解冻灰段，让它按新锚点自然重算。
+   */
+  private recordPlaybackPosition(timeMs: number): void {
+    if (!Number.isFinite(timeMs) || timeMs < 0) {
+      return;
+    }
+    this.lastPlaybackPositionMs = Math.round(timeMs);
+    if (!this.seeking && !this.pointerDown) {
+      this.frozenBufferedRatio = -1;
+    }
+  }
+
+  /** 把灰段冻结在当前比例（拖动 / 预览 / 提交 seek 的入口调用；已冻结则不覆盖） */
+  private freezeBufferedRatio(): void {
+    if (this.frozenBufferedRatio < 0) {
+      this.frozenBufferedRatio = this.computeBufferedEndRatio();
+    }
   }
 
   /**
@@ -3493,8 +3744,8 @@ export struct InlinePlayer {
 
   /**
    * 播放器最底部的常显细进度条（3vp，不随控制层显隐，全屏 / 竖屏 / 折叠控制层时都显示）：
-   * 轨道半透明白 + 已播放部分主题色、圆角 2；自身 hitTestBehavior(None)，
-   * 不拦截点击 / 滑动，播放器手势与控制层按钮行为不变。
+   * 三层与主进度条同一套比例 —— 轨道半透明白 + 已缓冲灰段（0 → bufferedEndRatio）+ 已播放主题色段，
+   * 圆角 2；自身 hitTestBehavior(None)，不拦截点击 / 滑动，播放器手势与控制层按钮行为不变。
    */
   @Builder
   bottomProgressBar() {
@@ -3505,6 +3756,13 @@ export struct InlinePlayer {
           .height(BOTTOM_PROGRESS_HEIGHT)
           .borderRadius(2)
           .backgroundColor(BOTTOM_PROGRESS_TRACK);
+        // 已缓冲段：从轨道起点画到「真实播放点 + 前方缓冲量」的终点（拖动预览不推动它），
+        // 与主进度条 / 上游 PlayerSlider 一致
+        Row()
+          .width((this.bufferedEndRatio() * 100) + '%')
+          .height(BOTTOM_PROGRESS_HEIGHT)
+          .borderRadius(2)
+          .backgroundColor(SEEK_BUFFERED_COLOR);
         Row()
           .width((this.bottomProgressRatio() * 100) + '%')
           .height(BOTTOM_PROGRESS_HEIGHT)
@@ -3831,8 +4089,8 @@ export struct InlinePlayer {
    * 把垫在下层的自绘「已缓冲灰段」整片盖住 —— 这就是之前「灰条不显示 / 只贴在开头」的根因。
    * 现在三层（底轨 / 已缓冲 / 已播放）与拖柄全部由本 Stack 绘制，顺序自下而上：
    *   ① 底轨（白 0.16，全宽）
-   *   ② 已缓冲段（白 0.5）：左侧透明占位 = playedRatio%，灰段宽 = bufferedAheadRatio%
-   *   ③ 已播放段（主题色）：宽 = playedRatio%
+   *   ② 已缓冲段（白 0.5）：宽 = bufferedEndRatio%（从轨道起点画到已缓冲终点，对齐上游 PlayerSlider）
+   *   ③ 已播放段（主题色）：宽 = playedRatio%，盖在灰段左端之上
    *   ④ 拖柄（白色圆点）：左侧占位 = playedRatio%，再左移半个直径让圆心落在播放点
    * 触摸交互由 onTouch 负责（见 handleSeekBarTouch），语义与原 Slider.onChange 一致。
    */
@@ -3847,19 +4105,12 @@ export struct InlinePlayer {
           .height(SEEK_TRACK_HEIGHT)
           .borderRadius(SEEK_TRACK_RADIUS)
           .backgroundColor(SEEK_TRACK_COLOR);
-        // ② 已缓冲段：透明占位把灰段推到当前播放点，宽度是「还能连续播多久」对应的比例
-        Row() {
-          Row()
-            .width((this.playedRatio() * 100) + '%')
-            .height(SEEK_TRACK_HEIGHT);
-          Row()
-            .width((this.bufferedAheadRatio() * 100) + '%')
-            .height(SEEK_TRACK_HEIGHT)
-            .borderRadius(SEEK_TRACK_RADIUS)
-            .backgroundColor(SEEK_BUFFERED_COLOR);
-        }
-        .width('100%')
-        .height(SEEK_TRACK_HEIGHT);
+        // ② 已缓冲段：从 0 画到 bufferedEnd（真实播放点 + 前方缓冲量），拖动 / 预览期间冻结
+        Row()
+          .width((this.bufferedEndRatio() * 100) + '%')
+          .height(SEEK_TRACK_HEIGHT)
+          .borderRadius(SEEK_TRACK_RADIUS)
+          .backgroundColor(SEEK_BUFFERED_COLOR);
         // ③ 已播放段（主题色）：盖在灰段左端之上，两段边界一眼可辨
         Row()
           .width((this.playedRatio() * 100) + '%')
@@ -3929,6 +4180,8 @@ export struct InlinePlayer {
     if (event.type === TouchType.Down) {
       this.seeking = true;
       this.pointerDown = true;
+      // 按下即冻结灰段：后面 Move 只改预览位置，已缓冲灰段必须钉在真实播放位置不动
+      this.freezeBufferedRatio();
       this.positionMs = value;
       this.pendingSeekMs = value;
       this.showControls();
@@ -3942,9 +4195,12 @@ export struct InlinePlayer {
       this.seekTo(Math.round(value));
       this.showControls();
     } else {
-      // Cancel：被系统手势 / 父组件抢走，不提交 seek；解锁后 progress 由 timeUpdate 校正
+      // Cancel：被系统手势 / 父组件抢走，不提交 seek；解锁后 progress 由 timeUpdate 校正，
+      // 灰段同时解冻回真实缓冲状态（没有提交过 seek，不需要继续冻结，也没有 seekDone 会来解冻）
       this.pointerDown = false;
       this.seeking = false;
+      this.frozenBufferedRatio = -1;
+      this.clearSeekUnfreezeFallback();
       this.showControls();
     }
   }

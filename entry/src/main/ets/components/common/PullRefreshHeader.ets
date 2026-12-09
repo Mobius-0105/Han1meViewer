@@ -6,9 +6,10 @@ import { Theme } from '../../common/Theme';
  *
  * 参考实现：`JHenTai-HarmonyOS/entry/src/main/ets/ui/GalleryListView.ets`
  *  - :33-36  REFRESH_PILL_WIDTH / HEIGHT / GAP 三个几何常量
- *  - :653-657 refreshPillVisible()（refreshing || Drag || OverDrag）
+ *  - :653-657 refreshPillVisible()（refreshing || Drag || OverDrag）——本组件在其上叠加
+ *    下拉位移方向闸门（dragOffset > 0），避免往上滑回滚时 Refresh 也报 Drag 导致胶囊误显示
  *  - :670-713 refreshPill() 本体（箭头 + 文案三态、透明度/位移动画、position 定位）
- *  - :886-896 refreshOffset(110) / pullDownRatio(1) / onStateChange 记录阶段
+ *  - :886-896 refreshOffset(150) / pullDownRatio(1) / onStateChange 记录阶段
  *
  * ## 为什么不用 Refresh 自带的顶部分区
  * Refresh 把下拉指示器画在**组件顶部**，而本工程所有列表都在首项放了一个
@@ -36,9 +37,14 @@ import { Theme } from '../../common/Theme';
  *
  * ## 用法（7 个页面共用同一套参数）
  * 放在页面根 Stack（或包住 Refresh 的 Stack）里、**最后一个**子节点之前提：
+ *   Refresh(...) { ... }
+ *     .onOffsetChange((offset: number) => { this.refreshDragOffset = offset; })
+ *     .onStateChange((state: RefreshStatus) => { this.refreshStatus = state; })
+ *   ...
  *   Stack({ alignContent: Alignment.TopStart }) {
  *     ...内容 / Refresh...
  *     PullRefreshHeader({ status: this.refreshStatus, refreshing: this.refreshing,
+ *                         dragOffset: this.refreshDragOffset,
  *                         topInset: this.statusBarHeight + Dimens.topBarHeight })
  *   }
  * topInset = 视觉顶部的让位量（悬浮顶栏总高）；列表顶部没有悬浮顶栏时传 0。
@@ -75,14 +81,33 @@ export struct PullRefreshHeader {
    * 与 KHenTai 的 topInset 同义（:712 position.y = topInset + GAP）。
    */
   @Prop topInset: number = 0;
+  /**
+   * 当前下拉位移（vp，来自 `Refresh.onOffsetChange` 的实时回调）。
+   *
+   * 为什么要它：Refresh 的 `onStateChange` 在「从列表顶部往上回滚」时同样会报
+   * Drag/OverDrag（手指并没有往下拉），只按 status 判断会让胶囊在往上滑时误出现。
+   * `onOffsetChange` 给出的位移带方向：下拉为正、回滚/上滑为 0，于是把它当作
+   * 「是否真的在往下拉」的闸门，只在 dragOffset > 0 的拖拽阶段显示胶囊。
+   *
+   * 默认 0 = 调用方未接线，此时只显示「刷新中」（不再对未传值的调用方退回
+   * 旧的 `refreshing || Drag || OverDrag` 逻辑：那正是本组件要修掉的误显示）。
+   * 工程内所有调用方都已在页面里写入该值，因此不存在依赖旧行为的调用点。
+   */
+  @Prop dragOffset: number = 0;
 
   /**
-   * 何时可见：刷新中，以及下拉/过线阶段。
-   * 与 KHenTai :653-657 完全一致 —— 让反馈在第一次下拉位移就出现，而不是等触发刷新。
-   * 用普通方法而不是 @State：它只由上面三个 @Prop 推导，本身不需要触发重绘。
+   * 何时可见：刷新中，以及**确实往下拉**的拖拽阶段。
+   *
+   * 拖拽阶段不能只看 status（往上滑回滚也会是 Drag），还要 dragOffset > 0；
+   * 两个条件同时满足才显示，等价于「手指真的在往下拉且已经产生位移」。
+   * 刷新中不受位移影响：松手触发刷新后手指控位（offset 可能回落 0）仍要显示「正在刷新…」。
+   * 用普通方法而不是 @State：它只由上面的 @Prop 推导，本身不需要触发重绘。
    */
   private visible(): boolean {
-    return this.refreshing || this.status === RefreshStatus.Drag || this.status === RefreshStatus.OverDrag;
+    if (this.refreshing || this.status === RefreshStatus.Refresh) {
+      return true;
+    }
+    return this.dragOffset > 0 && (this.status === RefreshStatus.Drag || this.status === RefreshStatus.OverDrag);
   }
 
   /** 三态文案：Drag 下拉 / OverDrag 松手 / Refresh（或 refreshing）刷新中 */

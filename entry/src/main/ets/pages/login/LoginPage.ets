@@ -381,6 +381,15 @@ export struct LoginPage {
         this.injectCookieToWebView(raw);
       }
 
+      // 4.1) 登录成功后同步 CSRF token：详情页是在登录前拉的，里面的 token 属于旧会话，
+      //      这里先清掉缓存再按「当前 cookie」拉一次页面预热新 token，返回视频页后
+      //      收藏 / 赞 / 稍后再看 / 评论直接可用（对齐上游 LoginActivity 成功后重建网络层）
+      this.api.clearCsrfToken();
+      await this.api.fetchCsrfToken();
+      if (this.disposed) {
+        return;
+      }
+
       // 5) 补齐账号资料（getHome；校验阶段已解析到首页信息时作为兜底）
       await this.loadAccountInfo(verified);
       if (this.disposed) {
@@ -588,6 +597,13 @@ export struct LoginPage {
   private async applyPasswordLogin(cookie: string): Promise<void> {
     SessionActions.applyLoginCookie(cookie);
     this.injectCookieToWebView(cookie);
+    // 与网页 / 手动 Cookie 登录同一套收尾：清掉旧会话缓存 token，再按新 cookie 预热一次，
+    // 保证返回视频页后写操作拿到的是当前会话 token
+    this.api.clearCsrfToken();
+    await this.api.fetchCsrfToken();
+    if (this.disposed) {
+      return;
+    }
     await this.loadAccountInfo(null);
     if (this.disposed) {
       return;

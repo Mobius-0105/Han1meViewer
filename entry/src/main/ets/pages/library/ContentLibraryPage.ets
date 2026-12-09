@@ -345,7 +345,7 @@ export struct ContentLibraryPage {
       Column() {
         Row() {
           Text('内容库')
-            .fontSize(Dimens.titleSize)
+            .fontSize(Dimens.tabTitleSize)
             .fontWeight(FontWeight.Bold)
             .fontColor(Theme.colors().textPrimary)
             .layoutWeight(1);

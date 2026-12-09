@@ -20,7 +20,12 @@ import {
   ROUTE_PLAYLIST_DETAIL,
   ROUTE_USER_ACCOUNT,
   ROUTE_SEARCH_RESULT,
-  ROUTE_SEARCH
+  ROUTE_SEARCH,
+  ROUTE_SETTINGS_APPEARANCE,
+  ROUTE_SETTINGS_PLAYBACK,
+  ROUTE_SETTINGS_NETWORK,
+  ROUTE_SETTINGS_STORAGE,
+  ROUTE_SETTINGS_ABOUT
 } from '../common/Router';
 import { Disclaimer } from '../common/Disclaimer';
 import { PageTrans, PageAnimTarget } from '../common/PageTrans';
@@ -41,6 +46,11 @@ import { UserAccountPage } from './library/UserAccountPage';
 import { VideoPage } from './video/VideoPage';
 import { PlayerPage } from './player/PlayerPage';
 import { SettingsPage } from './settings/SettingsPage';
+import { AppearanceSettingsPage } from './settings/AppearanceSettingsPage';
+import { PlaybackSettingsPage } from './settings/PlaybackSettingsPage';
+import { NetworkSettingsPage } from './settings/NetworkSettingsPage';
+import { StoragePrivacySettingsPage } from './settings/StoragePrivacySettingsPage';
+import { AboutSettingsPage } from './settings/AboutSettingsPage';
 import { LoginPage } from './login/LoginPage';
 import { WebPage } from './web/WebPage';
 
@@ -342,6 +352,16 @@ function PageMap(name: string, param: object) {
         PlayerPage({ p: param as RouteParam });
       } else if (name === ROUTE_SETTINGS) {
         SettingsPage({ p: param as RouteParam });
+      } else if (name === ROUTE_SETTINGS_APPEARANCE) {
+        AppearanceSettingsPage({ p: param as RouteParam });
+      } else if (name === ROUTE_SETTINGS_PLAYBACK) {
+        PlaybackSettingsPage({ p: param as RouteParam });
+      } else if (name === ROUTE_SETTINGS_NETWORK) {
+        NetworkSettingsPage({ p: param as RouteParam });
+      } else if (name === ROUTE_SETTINGS_STORAGE) {
+        StoragePrivacySettingsPage({ p: param as RouteParam });
+      } else if (name === ROUTE_SETTINGS_ABOUT) {
+        AboutSettingsPage({ p: param as RouteParam });
       } else if (name === ROUTE_LOGIN) {
         LoginPage({ p: param as RouteParam });
       } else if (name === ROUTE_WEB) {
